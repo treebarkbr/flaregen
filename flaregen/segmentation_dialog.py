@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any, Callable, Optional
 from PySide6.QtCore import QThread, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFrame,
@@ -27,6 +29,7 @@ from .segmentation import (
     SegmentationError,
     load_segmenter,
     predict_image,
+    refine_element_masks,
     render_overlay,
 )
 from .theme import make_font
@@ -35,7 +38,7 @@ from .widgets import HoverButton
 THRESHOLD_CHOICES = ["0.20", "0.30", "0.40", "0.50"]
 DEFAULT_THRESHOLD = 0.30
 
-Runner = Callable[[Path, float, Path, Path], dict[str, Any]]
+Runner = Callable[..., dict[str, Any]]
 _MODEL_CACHE: dict[str, Any] = {}
 
 
@@ -53,12 +56,38 @@ def _cached_segmenter(checkpoint: Path):
     return model
 
 
-def run_segmentation(image_path: Path, threshold: float, out_dir: Path, checkpoint: Path) -> dict[str, Any]:
-    """Default runner: load checkpoint, predict, write overlay/JSON, return result."""
+def _runner_accepts_aspherical(runner: Callable[..., Any]) -> bool:
+    try:
+        parameters = inspect.signature(runner).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.name == "aspherical" or p.kind == inspect.Parameter.VAR_KEYWORD
+        for p in parameters
+    )
+
+
+def run_segmentation(
+    image_path: Path,
+    threshold: float,
+    out_dir: Path,
+    checkpoint: Path,
+    *,
+    aspherical: bool = False,
+) -> dict[str, Any]:
+    """Default runner: load checkpoint, predict, refine surfaces, write overlay/JSON."""
     model = _cached_segmenter(checkpoint)
     summary, masks = predict_image(model, image_path, checkpoint=checkpoint, threshold=threshold)
+    refined_masks, refinement = refine_element_masks(image_path, masks, aspherical=aspherical)
+    summary["refinement"] = refinement
     out_dir.mkdir(parents=True, exist_ok=True)
-    overlay_path = render_overlay(image_path, masks, summary, out_dir / f"{image_path.stem}_elements.jpg")
+    overlay_path = render_overlay(
+        image_path,
+        refined_masks,
+        summary,
+        out_dir / f"{image_path.stem}_elements.jpg",
+        fits=refinement.get("elements"),
+    )
     json_path = out_dir / f"{image_path.stem}_elements.json"
     json_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return {
@@ -81,6 +110,8 @@ class SegmentWorker(QThread):
         checkpoint: Path,
         runner: Optional[Runner] = None,
         parent: QWidget | None = None,
+        *,
+        aspherical: bool = False,
     ) -> None:
         super().__init__(parent)
         self._image_path = image_path
@@ -88,10 +119,20 @@ class SegmentWorker(QThread):
         self._out_dir = out_dir
         self._checkpoint = checkpoint
         self._runner = runner or run_segmentation
+        self._aspherical = bool(aspherical)
 
     def run(self) -> None:
         try:
-            result = self._runner(self._image_path, self._threshold, self._out_dir, self._checkpoint)
+            if _runner_accepts_aspherical(self._runner):
+                result = self._runner(
+                    self._image_path,
+                    self._threshold,
+                    self._out_dir,
+                    self._checkpoint,
+                    aspherical=self._aspherical,
+                )
+            else:
+                result = self._runner(self._image_path, self._threshold, self._out_dir, self._checkpoint)
         except Exception as exc:  # noqa: BLE001 - surface a concise message in the dialog
             if os.environ.get("FLAREGEN_DEBUG"):
                 import traceback
@@ -172,6 +213,17 @@ class SegmentationDialog(QDialog):
         self.threshold_combo.setToolTip("Confidence threshold for keeping a detected element")
         self.threshold_combo.currentTextChanged.connect(self._on_threshold_changed)
         path_row.addWidget(self.threshold_combo)
+        self.aspherical_check = QCheckBox("Aspherical fit (k + r⁴)", self)
+        self.aspherical_check.setFont(make_font(10.0, 500))
+        self.aspherical_check.setStyleSheet(
+            f"QCheckBox {{ color: {T.MUTED}; background: transparent; spacing: 6px; }}"
+            f"QCheckBox::indicator {{ width: 14px; height: 14px; }}"
+        )
+        self.aspherical_check.setToolTip(
+            "For elements marked aspherical, add a conic constant k and an r^4 term to the fitted circle."
+        )
+        self.aspherical_check.toggled.connect(self._on_aspherical_changed)
+        path_row.addWidget(self.aspherical_check)
         outer.addLayout(path_row)
 
         preview_frame = QFrame(self)
@@ -239,6 +291,14 @@ class SegmentationDialog(QDialog):
             self.result_label.setText("Threshold changed — run again to refresh the prediction.")
             self.result_label.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
 
+    def aspherical(self) -> bool:
+        return bool(self.aspherical_check.isChecked())
+
+    def _on_aspherical_changed(self, _checked: bool) -> None:
+        if self._last_result is not None and not self.is_running:
+            self.result_label.setText("Aspherical fit changed — run again to refresh the prediction.")
+            self.result_label.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+
     @property
     def is_running(self) -> bool:
         return self._worker is not None and self._worker.isRunning()
@@ -261,6 +321,7 @@ class SegmentationDialog(QDialog):
         self.run_btn.set_busy(True)
         self.run_btn.setEnabled(False)
         self.threshold_combo.setEnabled(False)
+        self.aspherical_check.setEnabled(False)
         self.result_label.setText("Segmenting lens elements…")
         self.result_label.setStyleSheet(f"color: {T.TEXT_SOFT}; background: transparent;")
         self.detections_label.setText("Loading checkpoint and running RF-DETR-Seg. First run can take a few seconds.")
@@ -275,6 +336,7 @@ class SegmentationDialog(QDialog):
             self._checkpoint,
             self._runner,
             self,
+            aspherical=self.aspherical(),
         )
         self._worker = worker
         worker.done.connect(self._on_done)
@@ -333,6 +395,7 @@ class SegmentationDialog(QDialog):
         self.run_btn.set_busy(False)
         self.run_btn.setEnabled(True)
         self.threshold_combo.setEnabled(True)
+        self.aspherical_check.setEnabled(True)
 
     def _update_pixmap(self) -> None:
         if self._pixmap is None or self._pixmap.isNull():

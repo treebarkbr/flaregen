@@ -62,7 +62,19 @@ python3 -m venv /tmp/seg_venv
 /tmp/seg_venv/bin/python scripts/predict_elements.py path/to/diagram.png --out-dir /tmp/seg_out
 ```
 
-Outputs `<stem>_elements.jpg` (filled masks + boxes/confidences) and `<stem>_elements.json`. Add `--masks` for an `.npz` boolean mask array. On CPU (Ryzen 5 3400GE), model load took ~1.8 s and a 1412×906 test image took ~4.7 s.
+Outputs `<stem>_elements.jpg` (clean fitted outlines + boxes/confidences) and `<stem>_elements.json`. Add `--masks` for an `.npz` boolean mask array. On CPU (Ryzen 5 3400GE), model load took ~1.8 s and a 1412×906 test image took ~4.7 s.
+
+### Surface refinement
+
+Each predicted mask is cleaned on the original grayscale diagram:
+
+1. **Subpixel edge extraction** (`flaregen/surface_fit.py`): for every row, find the left/right mask bounds, estimate paper and ink levels, and compute intensity-weighted centroids of dark anti-aliased ink within ±3 px of each bound.
+2. **Optical-axis estimate**: when `y_axis` is not supplied, preliminary unconstrained circle fits over all element surfaces are pooled with a MAD-filtered weighted median; mask-bounding-box centres are only a fallback. This avoids bias from clipped/over-extended predicted masks.
+3. **Circle fit**: 2-point RANSAC for `(x - x_c)² + (y - y_axis)² = R²` with 0.75 px inliers, then `scipy.optimize.least_squares` orthogonal residual refinement. The axis row stays fixed, so each surface has only `x_c` and `R`.
+4. **Aspherical option**: `--aspherical` (or the UI checkbox) adds conic constant `k` and an `r⁴` term via a bounded least-squares fit centred on the same axis. Use `--aspherical-indices 2,4` (1-based) for selected elements, or `--no-refine` to keep raw masks.
+5. **Mask rebuild and fallback**: fitted curves are supersampled and rasterized back to masks. A refined mask is accepted only when both surfaces fit, RMS ≤ 1 px, and IoU with the predicted mask ≥ 0.35 (dataset builder uses 0.50); otherwise the original mask is kept and the reason is stored in `refinement.elements[*].fallback_reason`.
+
+`scripts/build_dataset.py` applies the same fitter to projected masks using the calibrated `figure_origin_y` axis, stores per-element fit records in `dataset_manifest.json`, and draws the fitted outlines in QA overlays.
 
 ## Data provenance / license
 

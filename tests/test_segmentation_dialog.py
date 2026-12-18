@@ -97,6 +97,39 @@ class SegmentationDialogTests(unittest.TestCase):
         self.assertFalse(dialog.run_btn.busy)
         dialog.close()
 
+    def test_aspherical_option_is_sent_to_runner_and_reenabled(self):
+        seen = {}
+
+        def aspherical_runner(image_path, threshold, out_dir, checkpoint, *, aspherical=False):
+            seen["aspherical"] = aspherical
+            out_dir.mkdir(parents=True, exist_ok=True)
+            overlay = out_dir / f"{image_path.stem}_elements.jpg"
+            Image.new("RGB", (160, 100), (120, 80, 30)).save(overlay)
+            return {
+                "summary": {
+                    "count": 1,
+                    "detections": [{"confidence": 0.9, "bbox_xyxy": [1, 2, 30, 40]}],
+                },
+                "overlay_path": str(overlay),
+                "json_path": str(out_dir / "x.json"),
+                "out_dir": str(out_dir),
+            }
+
+        dialog = SegmentationDialog(
+            self.image,
+            auto_start=False,
+            runner=aspherical_runner,
+            out_dir=self.out_dir,
+            checkpoint=Path(self.temp.name) / "fake.pth",
+        )
+        dialog.aspherical_check.setChecked(True)
+        dialog.start_segmentation()
+        self._wait(dialog)
+        self.assertTrue(seen.get("aspherical"))
+        self.assertTrue(dialog.aspherical_check.isEnabled())
+        self.assertIn("1 lens element found", dialog.result_label.text())
+        dialog.close()
+
     def test_empty_detection_message(self):
         def empty_runner(image_path, threshold, out_dir, checkpoint):
             out_dir.mkdir(parents=True, exist_ok=True)

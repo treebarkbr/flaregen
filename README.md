@@ -8,7 +8,7 @@ Native PySide6 desktop studio for turning lens prescriptions and patent diagrams
 - **Ghost analysis**: traces multi-bounce ghosts, ranks them and exports sprite sheets, layout images, JSON data and ZIP packs.
 - **OpticalBench lens library**: search 1,417 free patent-lens entries from [OpticalBench / PhotonsToPhotos](https://photonstophotos.net/GeneralTopics/Lenses/OpticalBench/OpticalBench.htm), then load surfaces, glasses, f-number and field angle into the editor. Prescriptions are fetched on demand and cached locally in `~/.cache/flaregen/opticalbench`; the repo bundles only the title/file index.
 - **Diagram import**: OCR table parsing (Tesseract) plus optional OpenAI vision parsing when `OPENAI_API_KEY` is set.
-- **Lens-element segmentation**: optional local RF-DETR-Seg model that isolates each lens element in a diagram and writes an overlay image + JSON. Launch it from **Diagram import → Segment elements**.
+- **Lens-element segmentation**: optional local RF-DETR-Seg model that isolates each lens element in a diagram, refines each surface with subpixel edge-centroid circle fitting (optional aspherical conic `k` + `r⁴` terms), and writes a clean overlay image + JSON. Launch it from **Diagram import → Segment elements**.
 
 ## Quick start
 
@@ -31,6 +31,9 @@ The checkpoint is not committed (130 MB). Install inference dependencies and run
 ```bash
 .venv/bin/pip install -r requirements-segmentation.txt
 .venv/bin/python scripts/predict_elements.py path/to/diagram.png --out-dir exports/segmentation
+# optional: disable refinement / mark aspherical elements (1-based indices)
+.venv/bin/python scripts/predict_elements.py path/to/diagram.png --out-dir exports/segmentation --no-refine
+.venv/bin/python scripts/predict_elements.py path/to/diagram.png --out-dir exports/segmentation --aspherical --aspherical-indices 2,4
 ```
 
 See [`training/README.md`](training/README.md) for model metrics, training setup and how to download the checkpoint from the private Kaggle kernel.
@@ -53,7 +56,7 @@ The suite covers OpticalBench parsing/conversion, the lens library dialog, segme
 ## Project layout
 
 ```
-flaregen/            desktop app, optics, rendering, parsing, OpticalBench and segmentation modules
+flaregen/            desktop app, optics, rendering, parsing, OpticalBench, segmentation and surface-fit modules
 scripts/             dataset builder and segmentation CLI
 training/            Kaggle RF-DETR-Seg notebook, kernel metadata and model card
 tests/               unittest suite

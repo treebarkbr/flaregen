@@ -40,6 +40,12 @@ from flaregen.opticalbench import (  # noqa: E402
     index_entries,
     parse_text,
 )
+from flaregen.surface_fit import (  # noqa: E402
+    fit_curve_polylines,
+    fit_element_surfaces,
+    fitted_element_polygon,
+    rasterize_fitted_element,
+)
 
 CLASS_NAME = "lens_element"
 CATEGORY_ID = 1
@@ -244,8 +250,7 @@ def build_entry(
     ppmm = float(fig["ppmm"])
     z_positions = surface_z_positions(lens)
 
-    all_mask = np.zeros((height, width), dtype=np.uint8)
-    element_masks: list[np.ndarray] = []
+    projected_masks: list[np.ndarray] = []
     for group in groups:
         bands, _edge_h = element_band_polygons_px(lens, z_positions, group, origin_x, origin_y, ppmm)
         if not bands:
@@ -253,9 +258,70 @@ def build_entry(
         mask = rasterize_group((height, width), bands)
         if int(mask.sum()) < 12:
             continue
-        element_masks.append(mask)
+        projected_masks.append(mask)
+    if not projected_masks:
+        raise OpticalBenchError("projected masks are empty or outside the figure")
+
+    element_masks: list[np.ndarray] = []
+    element_polygons: list[np.ndarray | None] = []
+    surface_fits: list[dict[str, Any]] = []
+    fit_fallbacks = 0
+    for element_idx, projected_mask in enumerate(projected_masks):
+        entry: dict[str, Any] = {
+            "element_index": element_idx,
+            "used_refined": False,
+            "iou_with_projection": None,
+            "fallback_reason": "",
+            "fit": None,
+        }
+        try:
+            fit = fit_element_surfaces(
+                gray,
+                projected_mask,
+                y_axis=origin_y,
+                aspherical=False,
+            )
+        except Exception as exc:  # noqa: BLE001 - retain the projection if fitting fails
+            fit = None
+            entry["fallback_reason"] = f"fit error: {exc}"
+        entry["fit"] = fit
+        refined_mask = None
+        refined_polygon = None
+        if fit is None:
+            pass
+        elif not fit.get("valid"):
+            entry["fallback_reason"] = "surface fit failed"
+        elif any(float(fit[side].get("rms_px") or 0.0) > 1.0 for side in ("left", "right")):
+            entry["fallback_reason"] = "surface fit RMS above 1 px"
+        else:
+            rebuilt = rasterize_fitted_element(fit, (height, width))
+            polygon = fitted_element_polygon(fit)
+            if rebuilt is None or polygon is None:
+                entry["fallback_reason"] = "could not rasterize fitted curves"
+            else:
+                rebuilt_bool = rebuilt.astype(bool)
+                union = float((projected_mask.astype(bool) | rebuilt_bool).sum())
+                iou = float((projected_mask.astype(bool) & rebuilt_bool).sum()) / union if union > 0 else 0.0
+                entry["iou_with_projection"] = round(iou, 4)
+                if iou >= 0.5 and int(rebuilt.sum()) >= 12:
+                    refined_mask = rebuilt
+                    refined_polygon = polygon
+                    entry["used_refined"] = True
+                else:
+                    entry["fallback_reason"] = f"fitted mask IoU {iou:.3f} below 0.50"
+        if refined_mask is None:
+            fit_fallbacks += 1
+            element_masks.append(projected_mask)
+            element_polygons.append(None)
+        else:
+            element_masks.append(refined_mask.astype(np.uint8))
+            element_polygons.append(refined_polygon)
+        surface_fits.append(entry)
+
+    all_mask = np.zeros((height, width), dtype=np.uint8)
+    for mask in element_masks:
         all_mask |= mask
-    if not element_masks or int(all_mask.sum()) < 24:
+    if int(all_mask.sum()) < 24:
         raise OpticalBenchError("projected masks are empty or outside the figure")
 
     contours, _ = cv2.findContours(all_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -304,14 +370,37 @@ def build_entry(
             "quality": round(quality, 4),
             "inbounds": round(inbounds_frac, 4),
             "mask_area_frac": round(mask_area_frac, 5),
+            "surface_fitted_elements": int(len(element_masks) - fit_fallbacks),
+            "surface_fit_fallbacks": int(fit_fallbacks),
         },
         "warnings": list(converted.get("warnings") or []),
+        "surface_fits": surface_fits,
         "lens": lens,
     }
+    if fit_fallbacks:
+        record["warnings"].append(f"surface fit fallback for {fit_fallbacks} element(s)")
 
-    # Rasterized masks + COCO-style polygons for each element.
     annotations: list[dict[str, Any]] = []
-    for element_idx, mask in enumerate(element_masks):
+    for element_idx, (mask, polygon) in enumerate(zip(element_masks, element_polygons)):
+        if polygon is not None and np.isfinite(polygon).all() and len(polygon) >= 3:
+            poly = np.asarray(polygon, dtype=np.float32)
+            area = float(abs(cv2.contourArea(poly)))
+            if area >= 8.0:
+                x0, y0 = np.min(poly, axis=0)
+                x1, y1 = np.max(poly, axis=0)
+                x = float(max(0.0, min(width, x0)))
+                y = float(max(0.0, min(height, y0)))
+                x_end = float(max(0.0, min(width, x1)))
+                y_end = float(max(0.0, min(height, y1)))
+                annotations.append(
+                    {
+                        "element_index": element_idx,
+                        "segmentation": [[float(v) for v in polygon.reshape(-1)]],
+                        "bbox": [x, y, max(0.0, x_end - x), max(0.0, y_end - y)],
+                        "area": round(area, 2),
+                    }
+                )
+                continue
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for contour in contours:
             area = float(cv2.contourArea(contour))
@@ -339,8 +428,15 @@ def build_entry(
         for element_idx, mask in enumerate(element_masks):
             color = (int(80 + rng.random() * 175), int(80 + rng.random() * 175), int(80 + rng.random() * 175))
             overlay[mask > 0] = (0.62 * overlay[mask > 0] + 0.38 * np.array(color)).astype(np.uint8)
-            cs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            cv2.drawContours(overlay, cs, -1, color, 1, cv2.LINE_AA)
+            fit_entry = surface_fits[element_idx] if element_idx < len(surface_fits) else {}
+            curves = fit_curve_polylines(fit_entry["fit"]) if fit_entry.get("used_refined") and fit_entry.get("fit") else None
+            if curves:
+                for line in curves.values():
+                    pts = np.round(line).astype(np.int32).reshape((-1, 1, 2))
+                    cv2.polylines(overlay, [pts], False, color, 1, cv2.LINE_AA)
+            else:
+                cs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                cv2.drawContours(overlay, cs, -1, color, 1, cv2.LINE_AA)
             moments = cv2.moments(mask)
             if moments["m00"] > 0:
                 cx = int(moments["m10"] / moments["m00"])
@@ -598,6 +694,7 @@ def main(argv: list[str] | None = None) -> int:
             "min_edge_hit": args.min_edge_hit,
             "max_ink_inside": args.max_ink_inside,
             "aspherics": "excluded (spherical-base mask geometry only)",
+            "surface_fit": "subpixel edge centroiding + RANSAC/least-squares circle on the optical axis; masks rebuilt from fitted curves when IoU >= 0.50",
             "cover_glass": "flat plane-parallel groups excluded; curved elements only",
             "cemented_groups": "contiguous glass surface runs are labeled as one element",
             "splits": "grouped by patent family",

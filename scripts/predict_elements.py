@@ -21,6 +21,7 @@ from flaregen.segmentation import (  # noqa: E402
     SegmentationError,
     load_segmenter,
     predict_image,
+    refine_element_masks,
     render_overlay,
 )
 
@@ -32,7 +33,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--threshold", type=float, default=0.3, help="Confidence threshold (default 0.3)")
     parser.add_argument("--out-dir", default=None, help="Output directory (default: alongside each image)")
     parser.add_argument("--masks", action="store_true", help="Also save boolean masks as .npz")
+    parser.add_argument("--no-refine", action="store_true", help="Skip subpixel edge centroiding and surface fitting")
+    parser.add_argument("--axis-y", type=float, default=None, help="Optical-axis image row (default: estimate from surface arc fits, falling back to mask bounds)")
+    parser.add_argument("--aspherical", action="store_true", help="Fit conic k + r^4 terms for every element")
+    parser.add_argument(
+        "--aspherical-indices",
+        default="",
+        help="Comma-separated 1-based element indices marked aspherical (e.g. 2,4)",
+    )
     args = parser.parse_args(argv)
+    aspherical_indices: set[int] = set()
+    for raw_index in args.aspherical_indices.split(","):
+        text = raw_index.strip()
+        if not text:
+            continue
+        try:
+            value = int(text)
+        except ValueError:
+            print(f"error: invalid --aspherical-indices value: {text!r}", file=sys.stderr)
+            return 2
+        if value < 1:
+            print("error: --aspherical-indices uses 1-based positive indices", file=sys.stderr)
+            return 2
+        aspherical_indices.add(value)
 
     try:
         model = load_segmenter(args.checkpoint)
@@ -51,13 +74,34 @@ def main(argv: list[str] | None = None) -> int:
             failed = True
             continue
         stem = image_path.stem
-        overlay = render_overlay(image_path, masks, summary, out_dir / f"{stem}_elements.jpg")
+        count = int(summary.get("count") or 0)
+        refinement = None
+        if not args.no_refine:
+            if args.aspherical:
+                flags = [True] * count
+            else:
+                flags = [(i + 1) in aspherical_indices for i in range(count)]
+            masks, refinement = refine_element_masks(
+                image_path,
+                masks,
+                y_axis=args.axis_y,
+                aspherical=flags,
+            )
+            summary["refinement"] = refinement
+        fits = refinement.get("elements") if refinement else None
+        overlay = render_overlay(image_path, masks, summary, out_dir / f"{stem}_elements.jpg", fits=fits)
         (out_dir / f"{stem}_elements.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         if args.masks and masks is not None:
             import numpy as np
 
             np.savez_compressed(out_dir / f"{stem}_elements_masks.npz", masks=np.asarray(masks, dtype=bool))
-        print(f"{image_path.name}: {summary['count']} element(s) -> {overlay}")
+        fitted = 0
+        if refinement:
+            fitted = sum(1 for entry in refinement.get("elements", []) if entry.get("used_refined"))
+        message = f"{image_path.name}: {count} element(s)"
+        if refinement is not None:
+            message += f", {fitted} surface-fitted"
+        print(f"{message} -> {overlay}")
     return 1 if failed else 0
 
 
