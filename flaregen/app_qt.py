@@ -75,6 +75,7 @@ from .optics import (
     normalize_radius,
 )
 from .lens_library_dialog import LensLibraryDialog
+from .segmentation_dialog import SegmentationDialog
 from .opticalbench import OpticalBenchError, load_entry
 from .parser import ParseError, parse_diagram
 from .presets import get_preset, get_presets
@@ -647,12 +648,27 @@ class MainWindow(QMainWindow):
 
     def _build_import_card(self, parent: QWidget) -> QWidget:
         card, lay = self._card(parent)
-        lay.addWidget(self._card_header("Diagram import", "Let OCR read a lens table from a screenshot", card))
+        lay.addWidget(self._card_header("Diagram import", "Read a lens table with OCR or isolate elements with RF-DETR-Seg", card))
         self.drop_zone = DropZone(card)
         self.drop_zone.clicked.connect(self._choose_image)
         self.drop_zone.dropped.connect(self._import_path)
         lay.addWidget(self.drop_zone)
-        note = QLabel("Runs locally with Tesseract · optional vision model when OPENAI_API_KEY is set", card)
+        segment_row = QWidget(card)
+        segment_row.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        sr = QHBoxLayout(segment_row)
+        sr.setContentsMargins(0, 0, 0, 0)
+        sr.setSpacing(8)
+        self.segment_btn = HoverButton("Segment elements", "aperture", "ghost", segment_row, height=30)
+        self.segment_btn.setToolTip("Isolate each lens element with the local RF-DETR-Seg model")
+        self.segment_btn.clicked.connect(self._segment_diagram)
+        sr.addWidget(self.segment_btn)
+        sr.addStretch(1)
+        self.segment_hint = QLabel("RF-DETR-Seg · local model", segment_row)
+        self.segment_hint.setFont(make_font(9.4, 450))
+        self.segment_hint.setStyleSheet(f"color: {T.FAINT}; background: transparent;")
+        sr.addWidget(self.segment_hint)
+        lay.addWidget(segment_row)
+        note = QLabel("OCR runs locally with Tesseract · optional vision model when OPENAI_API_KEY is set", card)
         note.setFont(make_font(9.6, 450))
         note.setStyleSheet(f"color: {T.FAINT}; background: transparent;")
         note.setWordWrap(True)
@@ -1601,6 +1617,21 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Import lens diagram", start, "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)")
         if path:
             self._import_path(path)
+
+    def _segment_diagram(self) -> None:
+        if self._closing:
+            return
+        start = self._last_import_dir() or str(Path.home())
+        path, _ = QFileDialog.getOpenFileName(self, "Choose diagram to segment", start, "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)")
+        if not path:
+            return
+        p = Path(path)
+        if not p.is_file():
+            self._toast_message("That file does not exist", "error")
+            return
+        self._import_dir = str(p.parent)
+        dialog = SegmentationDialog(p, self)
+        dialog.exec()
 
     def _last_import_dir(self) -> str | None:
         return getattr(self, "_import_dir", None)
