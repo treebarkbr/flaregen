@@ -675,26 +675,34 @@ def build_layout_preview(ghosts: list[dict[str, Any]], system: OpticalSystem) ->
     ruler_y = float(-y_plot - 4.2)
     ticks = [[float(t), float(ruler_y)] for t in range(0, int(system.z_image) + 1, 25)]
 
-    direct: list[list[list[float]]] = []
+    direct: list[dict[str, Any]] = []
     stop_radius = stop.stop_radius
-    for frac in (-0.97, 0.0, 0.97):
+    for frac in (-0.97, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 0.97):
         result = system.trace_direct(xs=frac * stop_radius)
         if result is None:
             continue
-        pts = [[float(h[0]), float(h[2])] for h in result.hits]
-        pts.append([float(result.image[0]), float(system.z_image)])
-        direct.append(pts)
+        pts = [[float(h[2]), float(h[0])] for h in result.hits]
+        pts.append([float(system.z_image), float(result.image[0])])
+        direct.append({"points": pts, "center": frac == 0.0})
 
     ghost_paths: list[dict[str, Any]] = []
     for ghost in ghosts[:3]:
-        result = system.trace_ghost(
-            int(ghost["j"]), int(ghost["i"]), xs=0.0, ys=0.0, include_hits=True
-        )
-        if result is None:
-            continue
-        pts = [[float(h[0]), float(h[2])] for h in result.hits]
-        pts.append([float(result.image[0]), float(system.z_image)])
-        ghost_paths.append({"label": str(ghost.get("pair", "ghost")), "points": pts})
+        rays: list[dict[str, Any]] = []
+        for frac in (-0.82, 0.0, 0.82):
+            result = system.trace_ghost(
+                int(ghost["j"]),
+                int(ghost["i"]),
+                xs=frac * stop_radius,
+                ys=0.0,
+                include_hits=True,
+            )
+            if result is None:
+                continue
+            pts = [[float(h[2]), float(h[0])] for h in result.hits]
+            pts.append([float(system.z_image), float(result.image[0])])
+            rays.append({"points": pts, "center": frac == 0.0})
+        if rays:
+            ghost_paths.append({"label": str(ghost.get("pair", "ghost")), "rays": rays})
 
     return {
         "f_number": float(system.config["f_number"]),

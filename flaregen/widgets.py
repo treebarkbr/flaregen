@@ -1387,23 +1387,32 @@ class PreviewCanvas(QWidget):
                 Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
             )
 
-        direct = data.get("direct", [])
-        for idx, path in enumerate(direct):
-            center = abs(idx - (len(direct) - 1) / 2.0) < 0.6
-            pen = QPen(QColor(240, 238, 232, 238 if center else 135), 1.6 if center else 1.05)
+        for ray in data.get("direct", []):
+            center = bool(ray.get("center", False))
+            pen = QPen(QColor(240, 238, 232, 235 if center else 125), 1.6 if center else 1.0)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             p.setPen(pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPolyline(QPolygonF([QPointF(tx(pt[0]), ty(pt[1])) for pt in path]))
+            p.drawPolyline(
+                QPolygonF([QPointF(tx(pt[0]), ty(pt[1])) for pt in ray.get("points", [])])
+            )
 
         for idx, ghost in enumerate(data.get("ghosts", [])):
-            pen = QPen(ghost_colors[idx % len(ghost_colors)], 1.65)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            p.setPen(pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPolyline(QPolygonF([QPointF(tx(pt[0]), ty(pt[1])) for pt in ghost.get("points", [])]))
+            base = ghost_colors[idx % len(ghost_colors)]
+            rays = ghost.get("rays", [])
+            for ray in rays:
+                center = bool(ray.get("center", False))
+                color = QColor(base)
+                color.setAlpha(245 if center else 120)
+                pen = QPen(color, 1.65 if center else 1.0)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                p.setPen(pen)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPolyline(
+                    QPolygonF([QPointF(tx(pt[0]), ty(pt[1])) for pt in ray.get("points", [])])
+                )
 
         stop = data.get("stop") or {}
         if stop:
