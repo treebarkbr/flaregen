@@ -188,6 +188,42 @@ def normalize_radius(value: Any, field: str = "radius") -> Optional[float]:
     return r
 
 
+def normalize_asphere_coeffs(value: Any, field: str) -> list[float]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, dict):
+        pairs: list[tuple[int, float]] = []
+        for key, raw in value.items():
+            token = str(key).strip().lower().lstrip("a").replace("^", "").replace("r", "")
+            try:
+                exponent = int(token)
+            except ValueError as exc:
+                raise LensError(f"{field}: invalid aspheric power {key!r}.") from exc
+            if exponent < 4 or exponent % 2:
+                raise LensError(f"{field}: aspheric powers must be even and at least 4 (got {exponent}).")
+            pairs.append((exponent, float(raw)))
+        if not pairs:
+            return []
+        top = max(exponent for exponent, _ in pairs)
+        coeffs = [0.0] * ((top - 2) // 2)
+        for exponent, raw in pairs:
+            if not np.isfinite(raw):
+                raise LensError(f"{field}: aspheric coefficients must be finite.")
+            coeffs[(exponent - 4) // 2] = raw
+    elif isinstance(value, (list, tuple)):
+        try:
+            coeffs = [float(item) for item in value]
+        except (TypeError, ValueError) as exc:
+            raise LensError(f"{field}: aspheric coefficients must be numbers.") from exc
+        if any(not np.isfinite(item) for item in coeffs):
+            raise LensError(f"{field}: aspheric coefficients must be finite.")
+    else:
+        raise LensError(f"{field}: asphere must be a list of coefficients or an {{exponent: value}} object.")
+    while coeffs and abs(coeffs[-1]) <= 1e-15:
+        coeffs.pop()
+    return coeffs
+
+
 def normalize_coating_stack(value: Any) -> list[dict[str, float]]:
     if value is None:
         return []
@@ -285,6 +321,14 @@ def normalize_lens(lens: Optional[dict[str, Any]]) -> dict[str, Any]:
         if is_stop:
             semi = 0.0
         coating = str(raw.get("coating") or "").strip().lower()
+        conic_raw = raw.get("conic_constant", raw.get("conic", raw.get("k", 0.0)))
+        conic = _as_float(conic_raw, f"surface {idx} conic constant", 0.0)
+        if not np.isfinite(conic):
+            raise LensError(f"Surface {idx}: conic constant must be finite.")
+        asphere_raw = raw.get("asphere")
+        if asphere_raw is None:
+            asphere_raw = raw.get("aspheric_coefficients", raw.get("aspheric"))
+        asphere = normalize_asphere_coeffs(asphere_raw, f"surface {idx} asphere")
         surfaces.append(
             {
                 "radius": radius,
@@ -293,6 +337,8 @@ def normalize_lens(lens: Optional[dict[str, Any]]) -> dict[str, Any]:
                 "semi_diameter": semi,
                 "is_stop": is_stop,
                 "coating": coating,
+                "conic_constant": conic,
+                "asphere": asphere,
             }
         )
     if surfaces[-1]["thickness"] <= 0.0:
@@ -356,10 +402,55 @@ class Surface:
     n_after: float
     z: float
     stop_radius: float = 0.0
+    conic_constant: float = 0.0
+    asphere: tuple[float, ...] = ()
+
+    @property
+    def has_asphere(self) -> bool:
+        return abs(float(self.conic_constant)) > 1e-12 or bool(self.asphere)
 
     @property
     def is_plane(self) -> bool:
-        return self.radius is None
+        return self.radius is None and not self.has_asphere
+
+    def sag(self, rho: Any) -> Any:
+        rho_arr = np.asarray(rho, dtype=float)
+        c = 0.0 if self.radius is None else 1.0 / float(self.radius)
+        r2 = rho_arr * rho_arr
+        if abs(c) < 1e-15:
+            z = np.zeros_like(rho_arr)
+        else:
+            arg = 1.0 - (1.0 + float(self.conic_constant)) * c * c * r2
+            z = np.where(arg >= 0.0, c * r2 / (1.0 + np.sqrt(np.maximum(0.0, arg))), np.nan)
+        if self.asphere:
+            rpow = r2 * r2
+            for coeff in self.asphere:
+                z = z + float(coeff) * rpow
+                rpow = rpow * r2
+        if np.ndim(rho) == 0:
+            return float(z)
+        return z
+
+    def sag_gradient(self, x: float, y: float) -> tuple[float, float]:
+        rho2 = x * x + y * y
+        if rho2 <= 1e-24:
+            return 0.0, 0.0
+        rho = sqrt(rho2)
+        c = 0.0 if self.radius is None else 1.0 / float(self.radius)
+        dsag = 0.0
+        if abs(c) > 1e-15:
+            arg = 1.0 - (1.0 + float(self.conic_constant)) * c * c * rho2
+            if arg <= 1e-15:
+                raise LensError(f"Surface {self.index}: ray leaves the base conic domain.")
+            dsag += c * rho / sqrt(arg)
+        if self.asphere:
+            rho_pow = rho ** 3
+            for n, coeff in enumerate(self.asphere, start=2):
+                if n > 2:
+                    rho_pow *= rho2
+                dsag += 2.0 * n * float(coeff) * rho_pow
+        scale = dsag / rho
+        return scale * x, scale * y
 
     @property
     def is_air_glass(self) -> bool:
@@ -474,6 +565,8 @@ class OpticalSystem:
                     n_before=n_prev,
                     n_after=n_after,
                     z=z,
+                    conic_constant=float(raw.get("conic_constant", 0.0)),
+                    asphere=tuple(float(v) for v in raw.get("asphere", ())),
                 )
             )
             n_prev = n_after
@@ -534,6 +627,15 @@ class OpticalSystem:
                 continue
             if s.is_stop:
                 continue
+            if s.has_asphere:
+                if s.radius is not None:
+                    c = 1.0 / abs(float(s.radius))
+                    arg = 1.0 - (1.0 + float(s.conic_constant)) * (c * s.semi_diameter) ** 2
+                    if arg <= 1e-6:
+                        raise LensError(
+                            f"Surface {s.index}: semi-diameter {s.semi_diameter:g} mm is outside the domain of its base conic."
+                        )
+                continue
             if s.semi_diameter >= abs(s.radius) * 0.999:
                 raise LensError(
                     f"Surface {s.index}: semi-diameter {s.semi_diameter:g} mm must be smaller than |R| = {abs(s.radius):g} mm."
@@ -590,12 +692,15 @@ class OpticalSystem:
     def intersect(self, origin: np.ndarray, direction: np.ndarray, surface: Surface) -> Optional[tuple[float, np.ndarray, np.ndarray]]:
         semi = surface.stop_radius if surface.is_stop else surface.semi_diameter
         zi = surface.z
+        if surface.has_asphere:
+            return self._intersect_asphere(origin, direction, surface, semi)
         if surface.radius is None:
             if abs(direction[2]) < 1e-14:
                 return None
             t = (zi - origin[2]) / direction[2]
-            if t <= 1e-8:
+            if t < -1e-7:
                 return None
+            t = max(0.0, t)
             p = origin + t * direction
             if hypot(float(p[0]), float(p[1])) > semi + 1e-4:
                 return None
@@ -611,9 +716,10 @@ class OpticalSystem:
             return None
         root = sqrt(disc)
         sag_limit = abs(r) - sqrt(max(0.0, r * r - semi * semi))
-        for t in (-b - root, -b + root):
-            if t <= 1e-8:
+        for raw_t in (-b - root, -b + root):
+            if raw_t < -1e-7:
                 continue
+            t = max(0.0, raw_t)
             p = origin + t * direction
             if abs(float(p[2]) - zi) > sag_limit + 1e-4:
                 continue
@@ -623,6 +729,127 @@ class OpticalSystem:
             if float(np.dot(normal, direction)) > 0.0:
                 normal = -normal
             return float(t), p, normal
+        return None
+
+    def _intersect_asphere(
+        self,
+        origin: np.ndarray,
+        direction: np.ndarray,
+        surface: Surface,
+        semi: float,
+    ) -> Optional[tuple[float, np.ndarray, np.ndarray]]:
+        zi = surface.z
+        radial_samples = np.linspace(0.0, semi, 65)
+        sags = np.asarray(surface.sag(radial_samples), dtype=float)
+        if not np.all(np.isfinite(sags)):
+            return None
+        sag_min = float(np.min(sags))
+        sag_max = float(np.max(sags))
+        zc = zi + 0.5 * (sag_min + sag_max)
+        half_span = 0.5 * (sag_max - sag_min)
+        bound_radius = sqrt(semi * semi + (half_span + 0.25) ** 2)
+        center = np.array([0.0, 0.0, zc], dtype=float)
+        oc = origin - center
+        b = float(np.dot(oc, direction))
+        cval = float(np.dot(oc, oc) - bound_radius * bound_radius)
+        disc = b * b - cval
+        if disc < 0.0:
+            return None
+        root = sqrt(disc)
+        lo = max(-b - root, -1e-7)
+        hi = -b + root
+        if hi <= lo:
+            return None
+
+        def equation(t: float) -> Optional[float]:
+            px = float(origin[0] + t * direction[0])
+            py = float(origin[1] + t * direction[1])
+            pz = float(origin[2] + t * direction[2])
+            rho = hypot(px, py)
+            if rho > semi + 1e-4:
+                return None
+            sag = surface.sag(rho)
+            if not np.isfinite(sag):
+                return None
+            return pz - zi - float(sag)
+
+        def make_hit(t: float) -> Optional[tuple[float, np.ndarray, np.ndarray]]:
+            t = max(0.0, float(t))
+            p = origin + t * direction
+            if hypot(float(p[0]), float(p[1])) > semi + 1e-4:
+                return None
+            gx, gy = surface.sag_gradient(float(p[0]), float(p[1]))
+            normal = _unit(np.array([gx, gy, -1.0], dtype=float))
+            if float(np.dot(normal, direction)) > 0.0:
+                normal = -normal
+            return float(t), p, normal
+
+        samples = 64
+        ts = np.linspace(lo, hi, samples + 1)
+        values: list[Optional[float]] = [equation(float(t)) for t in ts]
+        for idx in range(samples):
+            va = values[idx]
+            vb = values[idx + 1]
+            if va is None and vb is None:
+                continue
+            ta = float(ts[idx])
+            tb = float(ts[idx + 1])
+            if va is not None and abs(va) < 1e-9:
+                hit = make_hit(ta)
+                if hit is not None:
+                    return hit
+            if vb is not None and abs(vb) < 1e-9:
+                hit = make_hit(tb)
+                if hit is not None:
+                    return hit
+            if va is None or vb is None or va * vb > 0.0:
+                continue
+            a_t, b_t, a_v = ta, tb, va
+            for _ in range(48):
+                mid = 0.5 * (a_t + b_t)
+                mv = equation(mid)
+                if mv is None:
+                    break
+                if abs(mv) < 1e-11 or (b_t - a_t) < 1e-10:
+                    a_t = mid
+                    break
+                if a_v * mv <= 0.0:
+                    b_t = mid
+                else:
+                    a_t, a_v = mid, mv
+            hit = make_hit(0.5 * (a_t + b_t))
+            if hit is not None:
+                return hit
+
+        # Fallback Newton seeds for near-tangent or straddling-sample cases.
+        for fraction in (0.5, 0.25, 0.75, 0.1, 0.9):
+            t = lo + fraction * (hi - lo)
+            for _ in range(24):
+                gv = equation(t)
+                if gv is None:
+                    break
+                if abs(gv) < 1e-9:
+                    hit = make_hit(t)
+                    if hit is not None:
+                        return hit
+                    break
+                px = float(origin[0] + t * direction[0])
+                py = float(origin[1] + t * direction[1])
+                rho = hypot(px, py)
+                if rho <= 1e-12:
+                    gx = gy = 0.0
+                else:
+                    try:
+                        gx, gy = surface.sag_gradient(px, py)
+                    except LensError:
+                        break
+                deriv = float(direction[2] - gx * direction[0] - gy * direction[1])
+                if abs(deriv) < 1e-12:
+                    break
+                t_new = t - gv / deriv
+                if t_new <= lo - 1e-6 or t_new >= hi + 1e-6:
+                    break
+                t = min(hi, max(lo, t_new))
         return None
 
     def inside_stop(self, point: np.ndarray) -> bool:

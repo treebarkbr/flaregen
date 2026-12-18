@@ -500,10 +500,8 @@ def render_ghost_sheet(
 
 
 def _surface_z(surface, y: np.ndarray) -> np.ndarray:
-    if surface.radius is None:
-        return np.full_like(y, surface.z, dtype=float)
-    r = float(surface.radius)
-    return surface.z + r - math.copysign(1.0, r) * np.sqrt(np.maximum(0.0, r * r - y * y))
+    y_arr = np.asarray(y, dtype=float)
+    return surface.z + np.asarray(surface.sag(y_arr), dtype=float)
 
 
 def render_layout(
@@ -588,7 +586,8 @@ def render_layout(
     for y_cap in (-sr, sr):
         ax.plot([stop.z - 1.6, stop.z + 1.6], [y_cap, y_cap], color=accent, lw=1.6, zorder=6)
 
-    y_plot = max([s.semi_diameter for s in surfaces] + [sr]) * 0.48
+    lens_half_height = max(s.semi_diameter for s in surfaces)
+    y_plot = lens_half_height * 0.48
     ax.plot([system.z_image, system.z_image], [-y_plot, y_plot], color=ink, lw=1.4, zorder=4)
     ax.text(system.z_image, y_plot + 1.3, "IMAGE", color=ink, fontsize=7.2, ha="center", va="bottom", family="DejaVu Sans Mono")
     ax.plot([-4.0, system.z_image + 4.0], [0.0, 0.0], color=ink, lw=0.7, alpha=0.24, zorder=1, linestyle=(0, (5, 4)))
@@ -633,8 +632,83 @@ def render_layout(
         x_legend += 0.026 + len(label) * 0.0078
     fig.text(0.972, 0.045, "DIRECT RAYS  /  TOP GHOST PATHS  /  STOP", color=muted, fontsize=7.6, ha="right", va="center", family="DejaVu Sans Mono")
 
-    y_lim = max(system.metrics["entrance_pupil_radius_mm"] * 1.25, max(s.semi_diameter for s in surfaces) * 0.78, sr * 1.22)
+    y_lim = lens_half_height * 1.06
     ax.set_xlim(-5.0, system.z_image + 5.0)
     ax.set_ylim(-y_lim * 1.40, y_lim)
     fig.savefig(run_dir / output_name, facecolor=bg, dpi=150)
     plt.close(fig)
+
+
+def build_layout_preview(ghosts: list[dict[str, Any]], system: OpticalSystem) -> dict[str, Any]:
+    """Build geometry for the native vector preview in a fixed optical viewport."""
+    surfaces = system.surfaces
+    ys_edge = 0.985
+    elements: list[list[list[float]]] = []
+    for k, surface in enumerate(surfaces):
+        if surface.is_stop or surface.n_after <= 1.001:
+            continue
+        nxt = None
+        for cand in surfaces[k + 1 :]:
+            if not cand.is_stop:
+                nxt = cand
+                break
+        if nxt is None:
+            continue
+        y_max = min(surface.semi_diameter, nxt.semi_diameter) * ys_edge
+        if y_max <= 0:
+            continue
+        ys = np.linspace(-y_max, y_max, 90)
+        zl = _surface_z(surface, ys)
+        zr = _surface_z(nxt, ys)
+        pts = list(zip(zl, ys)) + list(zip(zr[::-1], ys[::-1]))
+        elements.append([[float(z), float(y)] for z, y in pts])
+
+    stop = system.stop_surface
+    sr = system.iris.max_extent * stop.stop_radius
+    lens_half_height = max(s.semi_diameter for s in surfaces)
+    y_plot = lens_half_height * 0.48
+    x_min = -5.0
+    x_max = float(system.z_image) + 5.0
+    y_lim = lens_half_height * 1.06
+    y_top = float(y_lim)
+    y_bottom = float(-y_lim * 1.40)
+    ruler_y = float(-y_plot - 4.2)
+    ticks = [[float(t), float(ruler_y)] for t in range(0, int(system.z_image) + 1, 25)]
+
+    direct: list[list[list[float]]] = []
+    stop_radius = stop.stop_radius
+    for frac in (-0.97, 0.0, 0.97):
+        result = system.trace_direct(xs=frac * stop_radius)
+        if result is None:
+            continue
+        pts = [[float(h[0]), float(h[2])] for h in result.hits]
+        pts.append([float(result.image[0]), float(system.z_image)])
+        direct.append(pts)
+
+    ghost_paths: list[dict[str, Any]] = []
+    for ghost in ghosts[:3]:
+        result = system.trace_ghost(
+            int(ghost["j"]), int(ghost["i"]), xs=0.0, ys=0.0, include_hits=True
+        )
+        if result is None:
+            continue
+        pts = [[float(h[0]), float(h[2])] for h in result.hits]
+        pts.append([float(result.image[0]), float(system.z_image)])
+        ghost_paths.append({"label": str(ghost.get("pair", "ghost")), "points": pts})
+
+    return {
+        "f_number": float(system.config["f_number"]),
+        "field_angle": float(system.config["field_angle_deg"]),
+        "ghost_count": len(ghosts),
+        "x_min": x_min,
+        "x_max": x_max,
+        "y_top": y_top,
+        "y_bottom": y_bottom,
+        "elements": elements,
+        "stop": {"z": float(stop.z), "radius": float(sr)},
+        "image": {"z": float(system.z_image), "half": float(y_plot)},
+        "axis": [float(-4.0), float(system.z_image + 4.0)],
+        "ruler": {"y": ruler_y, "x0": float(-4.0), "x1": x_max, "ticks": ticks},
+        "direct": direct,
+        "ghosts": ghost_paths,
+    }

@@ -206,7 +206,7 @@ class SegmentationDialog(QDialog):
         self.threshold_combo = QComboBox(self)
         self.threshold_combo.setFont(make_font(10.4, 500))
         self.threshold_combo.setFixedHeight(28)
-        self.threshold_combo.setFixedWidth(78)
+        self.threshold_combo.setFixedWidth(92)
         self.threshold_combo.addItems(THRESHOLD_CHOICES)
         self.threshold_combo.setCurrentText(f"{DEFAULT_THRESHOLD:.2f}")
         self.threshold_combo.setToolTip("Confidence threshold for keeping a detected element")

@@ -256,7 +256,7 @@ class LensLibraryDialog(QDialog):
         parts.append(f"{meta['element_count']} element{'s' if meta['element_count'] != 1 else ''}")
         parts.append(f"{meta['surface_count']} surfaces")
         if meta.get("has_asphere"):
-            parts.append("aspheric · base spheres only")
+            parts.append("aspheric")
         if meta.get("stop_source") == "F-number":
             parts.append("synthetic front stop")
         self.detail_meta.setText(" · ".join(parts))

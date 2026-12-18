@@ -220,6 +220,23 @@ def parse_text(text: str, filename: str = "") -> dict[str, Any]:
             if line.split("\t") and line.split("\t")[0].strip()
         }
     )
+    aspheres: dict[str, dict[str, Any]] = {}
+    for line in asphere_lines:
+        parts = line.split("\t") if "\t" in line else line.split()
+        if len(parts) < 4:
+            continue
+        key = parts[0].strip()
+        try:
+            numbers = [float(part.strip()) for part in parts[1:] if part.strip()]
+        except ValueError:
+            continue
+        if len(numbers) < 2 or not key:
+            continue
+        aspheres[key] = {
+            "radius": numbers[0],
+            "conic_constant": numbers[1],
+            "coefficients": numbers[2:],
+        }
 
     return {
         "file": Path(filename).name if filename else "",
@@ -230,6 +247,7 @@ def parse_text(text: str, filename: str = "") -> dict[str, Any]:
         "figures": figures,
         "asphere_lines": asphere_lines,
         "asphere_surfaces": asphere_surfaces,
+        "aspheres": aspheres,
         "has_asphere": bool(asphere_lines),
         "focal_length": _first_float(variables.get("Focal Length")),
         "f_number": _first_float(variables.get("F-Number")),
@@ -350,6 +368,7 @@ def convert_parsed(
         parsed_rows.append(
             {
                 "index": idx,
+                "source_key": idx,
                 "radius_token": radius_token,
                 "thickness": thickness,
                 "nd": nd,
@@ -405,6 +424,15 @@ def convert_parsed(
     surfaces: list[dict[str, Any]] = []
     glass_runs = 0
     in_glass = False
+    asphere_data = parsed.get("aspheres") or {}
+    asphere_by_key: dict[str, dict[str, Any]] = {}
+    for key, entry in asphere_data.items():
+        text = str(key).strip()
+        asphere_by_key[text] = entry
+        try:
+            asphere_by_key[str(int(float(text)))] = entry
+        except ValueError:
+            pass
 
     for row in parsed_rows:
         thickness = float(row["thickness"])
@@ -436,27 +464,58 @@ def convert_parsed(
         dia = row["diameter"] if row["diameter"] and row["diameter"] > 0.0 else fallback_dia
         semi = float(dia) / 2.0
         radius = row["radius"]
-        if radius is not None and semi >= abs(radius) > 0.0:
-            semi = abs(radius) * 0.96
-            warnings.append("A clear semi-diameter exceeded its surface radius and was clamped.")
+        source_key = str(row.get("source_key") or "").strip()
+        asphere_entry = asphere_by_key.get(source_key)
+        conic = float(asphere_entry.get("conic_constant", 0.0)) if asphere_entry else 0.0
+        coefficients = [float(value) for value in asphere_entry.get("coefficients", [])] if asphere_entry else []
+        if radius is not None and semi > 0.0:
+            if asphere_entry is not None:
+                if 1.0 + conic > 1e-12:
+                    domain = abs(radius) / ((1.0 + conic) ** 0.5)
+                    if semi >= domain:
+                        semi = domain * 0.96
+                        warnings.append("A clear semi-diameter exceeded its base conic domain and was clamped.")
+            elif semi >= abs(radius):
+                semi = abs(radius) * 0.96
+                warnings.append("A clear semi-diameter exceeded its surface radius and was clamped.")
         if semi <= 0.0:
             semi = 0.1
-        surfaces.append(
-            {
-                "radius": radius,
-                "thickness": thickness,
-                "glass": glass_key,
-                "semi_diameter": round(semi, 5),
-                "is_stop": False,
-                "coating": "",
-            }
-        )
+        surface_entry: dict[str, Any] = {
+            "radius": radius,
+            "thickness": thickness,
+            "glass": glass_key,
+            "semi_diameter": round(semi, 5),
+            "is_stop": False,
+            "coating": "",
+        }
+        if asphere_entry is not None:
+            surface_entry["surface_number"] = source_key
+            surface_entry["conic_constant"] = conic
+            surface_entry["asphere"] = coefficients
+        surfaces.append(surface_entry)
 
     if surfaces[-1]["is_stop"]:
         raise OpticalBenchError("The prescription ends at the aperture stop.")
     if surfaces[-1]["thickness"] <= 0.0:
         surfaces[-1]["thickness"] = max(0.1, bf or 0.1)
         warnings.append("The final image distance was missing or zero; using a small positive value.")
+
+    # A zero-thickness dummy plane sharing the previous surface vertex (for
+    # example the "FS" row after the last element) has no optical power. Fold
+    # its following distance into the previous surface so tracing can cross.
+    cleaned_surfaces: list[dict[str, Any]] = []
+    for entry in surfaces:
+        if (
+            cleaned_surfaces
+            and entry["radius"] is None
+            and not entry["is_stop"]
+            and entry["thickness"] > 0.0
+            and abs(float(cleaned_surfaces[-1]["thickness"])) <= 1e-12
+        ):
+            cleaned_surfaces[-1]["thickness"] = entry["thickness"]
+            continue
+        cleaned_surfaces.append(entry)
+    surfaces = cleaned_surfaces
 
     title = str(parsed.get("title") or "OpticalBench lens").strip()
     if source_title:
@@ -498,7 +557,21 @@ def convert_parsed(
                 f"Traced EFL {efl:.3f} mm differs from the stated {stated_efl:.3f} mm by {efl_error * 100:+.1f}%."
             )
     if parsed.get("has_asphere"):
-        warnings.append("This prescription includes aspheric coefficients; imported as spherical base curves only.")
+        imported_aspheres = sorted(
+            {
+                str(s.get("surface_number", ""))
+                for s in surfaces
+                if "asphere" in s
+            }
+        )
+        if imported_aspheres:
+            warnings.append(
+                "Imported aspheric coefficients for surface(s) "
+                + ", ".join(imported_aspheres)
+                + "; paraxial power uses the base curvature."
+            )
+        else:
+            warnings.append("The prescription flags aspheric data, but no numeric surface coefficients could be matched.")
 
     return {
         "file": filename or parsed.get("file", ""),
