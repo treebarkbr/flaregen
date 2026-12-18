@@ -4,6 +4,5 @@ __pycache__/
 exports/
 .env
 .kaggle/
-data/opticalbench/
-data/dataset/
+/data/
 *.kaggle.json

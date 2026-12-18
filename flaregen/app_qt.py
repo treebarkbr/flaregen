@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGraphicsDropShadowEffect,
@@ -73,6 +74,8 @@ from .optics import (
     normalize_coating_stack,
     normalize_radius,
 )
+from .lens_library_dialog import LensLibraryDialog
+from .opticalbench import OpticalBenchError, load_entry
 from .parser import ParseError, parse_diagram
 from .presets import get_preset, get_presets
 from .theme import make_font
@@ -328,6 +331,26 @@ class ParseWorker(QThread):
             self.done.emit(parsed)
 
 
+class LibraryLoadWorker(QThread):
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, filename: str, title: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._filename = filename
+        self._title = title
+
+    def run(self) -> None:
+        try:
+            entry = load_entry(self._filename, self._title)
+        except Exception as exc:  # noqa: BLE001
+            if os.environ.get("FLAREGEN_DEBUG"):
+                traceback.print_exc()
+            self.failed.emit(str(exc) or exc.__class__.__name__)
+        else:
+            self.done.emit(entry)
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -349,8 +372,11 @@ class MainWindow(QMainWindow):
         self._closing = False
         self._run_thread: AnalysisWorker | None = None
         self._parse_thread: ParseWorker | None = None
+        self._library_thread: LibraryLoadWorker | None = None
+        self._loading_library = False
         self._last_outcome: tuple[str, Any, int] | None = None
         self._last_parse: dict[str, Any] | None = None
+        self._last_library: tuple[str, Any, str] | None = None
         self._run_started_at = 0.0
         self._run_started_rev = 0
         self._last_error_toast = ""
@@ -519,6 +545,10 @@ class MainWindow(QMainWindow):
         fh = QHBoxLayout(footer)
         fh.setContentsMargins(0, 0, 0, 0)
         fh.setSpacing(8)
+        self.lens_library_btn = HoverButton("Lens library", "aperture", "ghost", footer, height=30)
+        self.lens_library_btn.setToolTip("Browse free patent lens profiles from OpticalBench")
+        self.lens_library_btn.clicked.connect(self._browse_lens_library)
+        fh.addWidget(self.lens_library_btn)
         self.add_surface_btn = HoverButton("Add surface", "plus", "ghost", footer, height=30)
         self.add_surface_btn.clicked.connect(self._add_surface)
         fh.addWidget(self.add_surface_btn)
@@ -1269,6 +1299,9 @@ class MainWindow(QMainWindow):
         if self._parsing:
             self._toast_message("Still reading the diagram…", "info")
             return
+        if self._loading_library:
+            self._toast_message("Still fetching the lens from the library…", "info")
+            return
         self._run_timer.stop()
         if self._busy_run:
             self._restart_requested = True
@@ -1277,7 +1310,7 @@ class MainWindow(QMainWindow):
         self._start_run()
 
     def _start_run(self) -> None:
-        if self._busy_run or self._parsing:
+        if self._busy_run or self._parsing or self._loading_library:
             return
         if not self.lens or not self.config:
             return
@@ -1474,6 +1507,95 @@ class MainWindow(QMainWindow):
 
     # --------------------------------------------------------------- import
 
+    # ------------------------------------------------------------ lens library
+
+    def _browse_lens_library(self) -> None:
+        if self._busy_run or self._parsing or self._loading_library:
+            self._toast_message("Wait for the current operation to finish first", "info")
+            return
+        dialog = LensLibraryDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        entry = dialog.selected_entry
+        if not entry:
+            return
+        self._start_library_load(entry["file"], entry.get("title") or entry["file"])
+
+    def _start_library_load(self, filename: str, title: str) -> None:
+        self._loading_library = True
+        self._set_status("busy", "Fetching lens…")
+        self.lens_library_btn.set_busy(True)
+        self.run_btn.setEnabled(False)
+        self.import_btn.setEnabled(False)
+        self._last_library = None
+        worker = LibraryLoadWorker(filename, title, self)
+        self._library_thread = worker
+        worker.done.connect(lambda entry, f=filename: self._on_library_done(entry, f))
+        worker.failed.connect(lambda message, f=filename: self._on_library_failed(message, f))
+        worker.finished.connect(self._on_library_finished)
+        worker.start()
+
+    def _on_library_done(self, entry: dict[str, Any], filename: str) -> None:
+        self._last_library = ("done", entry, filename)
+
+    def _on_library_failed(self, message: str, filename: str) -> None:
+        self._last_library = ("error", message, filename)
+
+    def _on_library_finished(self) -> None:
+        worker = self._library_thread
+        self._library_thread = None
+        if worker is not None:
+            worker.deleteLater()
+        outcome = self._last_library
+        self._last_library = None
+        self._loading_library = False
+        self.lens_library_btn.set_busy(False)
+        self.run_btn.setEnabled(True)
+        self.import_btn.setEnabled(True)
+        if self._closing:
+            return
+        if outcome is None:
+            self._set_status("error", "Lens library failed")
+            return
+        kind, payload, filename = outcome
+        if kind == "error":
+            self._set_status("idle", "Ready")
+            self._toast_message(f"Could not load {filename}: {payload}", "error", 5200)
+            return
+        entry = payload
+        lens = entry.get("lens")
+        config = entry.get("config")
+        if not isinstance(lens, dict) or not isinstance(config, dict):
+            self._set_status("error", "Lens library failed")
+            self._toast_message("The library returned an empty prescription", "error")
+            return
+        title = str(entry.get("title") or lens.get("name") or filename)
+        short = title if len(title) <= 34 else title[:31].rstrip() + "…"
+        self._run_timer.stop()
+        self._reset_outputs()
+        self.lens = deepcopy(lens)
+        self.lens.setdefault("glasses", {})
+        self.config = deepcopy(config)
+        self._preset_id = None
+        self._custom_preset_label = f"OpticalBench · {short}"
+        self.rev += 1
+        self._build_preset_combo(None, self._custom_preset_label)
+        self._rebuild_table()
+        self._sync_config_controls()
+        self._refresh_header()
+        self.preset_combo.setToolTip(title)
+        meta = entry.get("meta") or {}
+        surfaces = len(self.lens.get("surfaces", []))
+        self._set_status("idle", f"Loaded {surfaces} surfaces")
+        self._toast_message(f"Loaded {short} from OpticalBench", "success", 3200)
+        warnings = [str(w) for w in (entry.get("warnings") or [])]
+        if warnings:
+            message = warnings[0]
+            if len(warnings) > 1:
+                message += f" (+{len(warnings) - 1} more note{'s' if len(warnings) > 2 else ''})"
+            QTimer.singleShot(450, lambda m=message: self._toast_message(m, "info", 5200))
+        self._run_timer.start(140)
+
     def _choose_image(self) -> None:
         start = self._last_import_dir() or str(Path.home())
         path, _ = QFileDialog.getOpenFileName(self, "Import lens diagram", start, "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)")
@@ -1493,7 +1615,7 @@ class MainWindow(QMainWindow):
         if not str(p).lower().endswith(IMAGE_SUFFIXES):
             self._toast_message("Use a PNG, JPG, WEBP or TIFF lens diagram", "error")
             return
-        if self._busy_run or self._parsing:
+        if self._busy_run or self._parsing or self._loading_library:
             self._toast_message("Wait for the current trace to finish first", "info")
             return
         self._import_dir = str(p.parent)
@@ -1565,7 +1687,7 @@ class MainWindow(QMainWindow):
     # --------------------------------------------------------------- export
 
     def _export_pack(self) -> None:
-        if self._busy_run or self._parsing:
+        if self._busy_run or self._parsing or self._loading_library:
             self._toast_message("Wait for the current trace to finish", "info")
             return
         result = self._current_result
@@ -1658,7 +1780,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # type: ignore[no-untyped-def]
         self._closing = True
         self._run_timer.stop()
-        for worker in (self._run_thread, self._parse_thread):
+        for worker in (self._run_thread, self._parse_thread, self._library_thread):
             if worker is not None and worker.isRunning():
                 worker.wait(6000)
         event.accept()

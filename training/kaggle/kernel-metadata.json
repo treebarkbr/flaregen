@@ -1,0 +1,16 @@
+{
+  "id": "gulugulup/flaregen-lens-element-segmentation-rf-detr",
+  "title": "FlareGen lens-element segmentation RF-DETR",
+  "code_file": "train_lens_seg.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "gulugulup/lens-element-segmentation-opticalbench"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
