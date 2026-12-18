@@ -47,6 +47,7 @@ BASE_CONFIG: dict[str, Any] = {
     "tint_saturation": 0.75,
     "sprite_size": 256,
     "max_ghosts": 24,
+    "chromatic_aberration": True,
 }
 
 PRESETS: list[dict[str, Any]] = [

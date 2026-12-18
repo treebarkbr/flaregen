@@ -182,8 +182,12 @@ def analyze(
     render_sprites(ghosts, run_dir, system, spectral)
     note("Rendering contact sheet…")
     render_ghost_sheet(ghosts, run_dir, norm_lens["name"], system)
+    render_ghost_sheet(
+        ghosts, run_dir, norm_lens["name"], system, theme="dark", output_name="ghost_sheet_preview.png"
+    )
     note("Rendering layout…")
     render_layout(ghosts, run_dir, system)
+    render_layout(ghosts, run_dir, system, theme="dark", output_name="layout_preview.png")
 
     direct = system.trace_direct()
     result: dict[str, Any] = {
@@ -194,6 +198,8 @@ def analyze(
         "config": norm_config,
         "layout_image": "layout.png",
         "ghost_sheet": "ghost_sheet.png",
+        "layout_preview": "layout_preview.png",
+        "ghost_sheet_preview": "ghost_sheet_preview.png",
         "metrics": system.metrics,
         "warnings": list(system.warnings),
         "direct_chief_mm": [float(direct_chief[0]), float(direct_chief[1])],

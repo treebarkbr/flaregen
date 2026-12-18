@@ -161,7 +161,6 @@ class SegmentationDialog(QDialog):
         self.setModal(True)
         self.resize(980, 760)
         self.setMinimumSize(820, 620)
-        self.setStyleSheet(f"QDialog {{ background-color: {T.CARD_BG}; }}")
 
         self._image_path = Path(image_path)
         self._threshold = DEFAULT_THRESHOLD
@@ -175,20 +174,20 @@ class SegmentationDialog(QDialog):
         self._auto_start = bool(auto_start)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setContentsMargins(22, 18, 22, 18)
         outer.setSpacing(12)
 
         title = QLabel("Lens element segmentation", self)
-        title.setFont(make_font(20.0, 630, letter_spacing=-0.35))
-        title.setStyleSheet(f"color: {T.TEXT}; background: transparent;")
+        title.setFont(make_font(20.0, 650, letter_spacing=-0.45))
+        title.setProperty("tone", "strong")
         outer.addWidget(title)
 
         subtitle = QLabel(
             "RF-DETR-Seg isolates each lens element in a patent diagram. Runs locally on CPU or GPU and writes an overlay + JSON into exports/segmentation.",
             self,
         )
-        subtitle.setFont(make_font(10.8, 450))
-        subtitle.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+        subtitle.setFont(make_font(10.2, 450))
+        subtitle.setProperty("tone", "muted")
         subtitle.setWordWrap(True)
         outer.addWidget(subtitle)
 
@@ -197,12 +196,12 @@ class SegmentationDialog(QDialog):
         path_row.setSpacing(10)
         file_label = QLabel(self._image_path.name, self)
         file_label.setFont(make_font(10.6, 500, mono=True))
-        file_label.setStyleSheet(f"color: {T.TEXT_SOFT}; background: transparent;")
+        file_label.setProperty("tone", "soft")
         file_label.setToolTip(str(self._image_path))
         path_row.addWidget(file_label, 1)
         threshold_label = QLabel("Threshold", self)
         threshold_label.setFont(make_font(9.8, 500))
-        threshold_label.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+        threshold_label.setProperty("tone", "muted")
         path_row.addWidget(threshold_label)
         self.threshold_combo = QComboBox(self)
         self.threshold_combo.setFont(make_font(10.4, 500))
@@ -215,10 +214,6 @@ class SegmentationDialog(QDialog):
         path_row.addWidget(self.threshold_combo)
         self.aspherical_check = QCheckBox("Aspherical fit (k + r⁴)", self)
         self.aspherical_check.setFont(make_font(10.0, 500))
-        self.aspherical_check.setStyleSheet(
-            f"QCheckBox {{ color: {T.MUTED}; background: transparent; spacing: 6px; }}"
-            f"QCheckBox::indicator {{ width: 14px; height: 14px; }}"
-        )
         self.aspherical_check.setToolTip(
             "For elements marked aspherical, add a conic constant k and an r^4 term to the fitted circle."
         )
@@ -233,10 +228,8 @@ class SegmentationDialog(QDialog):
         preview_layout.setSpacing(0)
         self.preview_label = QLabel("Run segmentation to preview detected lens elements.", preview_frame)
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_label.setObjectName("previewSurface")
         self.preview_label.setFont(make_font(10.8, 460))
-        self.preview_label.setStyleSheet(
-            f"color: {T.MUTED}; background-color: {T.INSET_BG}; border-radius: 10px; padding: 10px;"
-        )
         self.preview_label.setMinimumHeight(300)
         self.preview_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         preview_layout.addWidget(self.preview_label, 1)
@@ -249,12 +242,12 @@ class SegmentationDialog(QDialog):
         result_layout.setSpacing(4)
         self.result_label = QLabel("Waiting to run", result_frame)
         self.result_label.setFont(make_font(12.0, 580))
-        self.result_label.setStyleSheet(f"color: {T.TEXT}; background: transparent;")
+        self.result_label.setProperty("tone", "strong")
         self.result_label.setWordWrap(True)
         result_layout.addWidget(self.result_label)
         self.detections_label = QLabel("The model returns one instance mask per lens element.", result_frame)
         self.detections_label.setFont(make_font(9.6, 450, mono=True))
-        self.detections_label.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+        self.detections_label.setProperty("tone", "muted")
         self.detections_label.setWordWrap(True)
         result_layout.addWidget(self.detections_label)
         outer.addWidget(result_frame)
@@ -289,7 +282,7 @@ class SegmentationDialog(QDialog):
         self._threshold = self.threshold()
         if self._last_result is not None and not self.is_running:
             self.result_label.setText("Threshold changed — run again to refresh the prediction.")
-            self.result_label.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+            self.result_label.setProperty("tone", "muted")
 
     def aspherical(self) -> bool:
         return bool(self.aspherical_check.isChecked())
@@ -297,7 +290,7 @@ class SegmentationDialog(QDialog):
     def _on_aspherical_changed(self, _checked: bool) -> None:
         if self._last_result is not None and not self.is_running:
             self.result_label.setText("Aspherical fit changed — run again to refresh the prediction.")
-            self.result_label.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+            self.result_label.setProperty("tone", "muted")
 
     @property
     def is_running(self) -> bool:
@@ -323,7 +316,7 @@ class SegmentationDialog(QDialog):
         self.threshold_combo.setEnabled(False)
         self.aspherical_check.setEnabled(False)
         self.result_label.setText("Segmenting lens elements…")
-        self.result_label.setStyleSheet(f"color: {T.TEXT_SOFT}; background: transparent;")
+        self.result_label.setProperty("tone", "soft")
         self.detections_label.setText("Loading checkpoint and running RF-DETR-Seg. First run can take a few seconds.")
         self.preview_label.setPixmap(QPixmap())
         self._pixmap = None
@@ -354,7 +347,7 @@ class SegmentationDialog(QDialog):
             f"{count} lens element{'s' if count != 1 else ''} found"
             + (f" · avg confidence {avg_conf:.2f}" if count else "")
         )
-        self.result_label.setStyleSheet(f"color: {T.TEXT}; background: transparent;")
+        self.result_label.setProperty("tone", "strong")
         if detections:
             rows = [
                 f"#{i + 1}  conf {float(d.get('confidence') or 0.0):.2f}  bbox {[round(float(v)) for v in d.get('bbox_xyxy', [])]}"
@@ -379,7 +372,7 @@ class SegmentationDialog(QDialog):
     def _on_failed(self, message: str) -> None:
         self._last_result = None
         self.result_label.setText("Segmentation did not run")
-        self.result_label.setStyleSheet(f"color: {T.DANGER}; background: transparent;")
+        self.result_label.setProperty("tone", "danger")
         self.detections_label.setText(str(message))
         self.preview_label.setPixmap(QPixmap())
         self._pixmap = None

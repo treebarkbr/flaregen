@@ -154,6 +154,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "tint_saturation": 0.75,
     "sprite_size": 256,
     "max_ghosts": 24,
+    "chromatic_aberration": True,
 }
 
 
@@ -250,6 +251,10 @@ def normalize_config(config: Optional[dict[str, Any]]) -> dict[str, Any]:
     merged["max_ghosts"] = num("max_ghosts", 1, 120, integer=True)
     merged["default_coating"] = str(merged.get("default_coating") or "uncoated").strip() or "uncoated"
     merged["custom_coating"] = normalize_coating_stack(merged.get("custom_coating"))
+    chroma_raw = merged.get("chromatic_aberration", True)
+    if isinstance(chroma_raw, str):
+        chroma_raw = chroma_raw.strip().lower() not in {"0", "false", "off", "no", "none", ""}
+    merged["chromatic_aberration"] = True if chroma_raw is None else bool(chroma_raw)
 
     iris["blades"] = int(round(min(24.0, max(0.0, _as_float(iris.get("blades"), "iris.blades", 6)))))
     iris["rotation_deg"] = float(_as_float(iris.get("rotation_deg"), "iris.rotation_deg", 0.0))
@@ -787,6 +792,245 @@ class OpticalSystem:
             glass_path += segment
         image = origin + segment * direction
         return RayResult(image=np.array([float(image[0]), float(image[1])]), glass_path_mm=float(glass_path), hits=hits)
+
+
+    def trace_ghost_patch(
+        self,
+        j: int,
+        i: int,
+        xs: np.ndarray,
+        ys: np.ndarray,
+        field_angle_deg: Optional[float] = None,
+        glass_index: float = 587.56,
+    ) -> dict[str, Any]:
+        """Trace a coherent pupil patch through one ghost path.
+
+        The patch is a grid of rays launched so they cross the aperture stop at
+        ``(xs, ys)`` (millimetres).  All rays follow the same surface sequence,
+        which lets the spherical intersections and refractions run as vectorised
+        numpy operations.  Returns sensor-plane coordinates and a validity mask;
+        invalid samples are those clipped by a clear aperture or iris blade or
+        lost to total internal reflection.
+        """
+        if not (0 <= j < i < len(self.surfaces)):
+            raise ValueError("Ghost surfaces require 0 <= j < i.")
+        xs_arr = np.asarray(xs, dtype=float)
+        ys_arr = np.asarray(ys, dtype=float)
+        if xs_arr.shape != ys_arr.shape:
+            raise ValueError("xs and ys must have matching shapes.")
+        shape = xs_arr.shape
+        X = xs_arr.reshape(-1)
+        Y = ys_arr.reshape(-1)
+        count = X.size
+        if count == 0:
+            return {
+                "image": np.zeros(shape + (2,), dtype=float),
+                "valid": np.zeros(shape, dtype=bool),
+                "count": 0,
+            }
+
+        theta = radians(float(self.config["field_angle_deg"] if field_angle_deg is None else field_angle_deg))
+        lead_mm = 10.0
+        ux = tan(theta)
+        height_at_stop, _ = self.stop_paraxial_slope(ux)
+        stop_a = self.metrics["stop_height_factor"]
+        chief_height = -height_at_stop / stop_a
+        x1 = chief_height + X / stop_a
+        y1 = Y / stop_a
+        z0 = self.surfaces[0].z - lead_mm
+        points = np.column_stack((x1 - lead_mm * ux, y1, np.full(count, z0, dtype=float)))
+        directions = np.tile(
+            np.array([sin(theta), 0.0, cos(theta)], dtype=float), (count, 1)
+        )
+        valid = np.ones(count, dtype=bool)
+        stop_surface = self.stop_surface
+        stop_radius = float(stop_surface.stop_radius)
+        iris = self.iris
+        tol = 1e-7
+
+        glass_air = {"", "AIR", "VACUUM"}
+
+        def refract_batch(d: np.ndarray, normal: np.ndarray, n1: float, n2: float):
+            n_face = normal
+            cos_i = -np.einsum("ij,ij->i", n_face, d)
+            flip = cos_i < 0.0
+            cos_i = np.where(flip, -cos_i, cos_i)
+            n_face = np.where(flip[:, None], -n_face, n_face)
+            eta = n1 / n2
+            k = 1.0 - eta * eta * (1.0 - cos_i * cos_i)
+            ok = k >= 0.0
+            kk = np.sqrt(np.maximum(0.0, k))
+            out = eta * d + (eta * cos_i - kk)[:, None] * n_face
+            norm = np.sqrt(np.einsum("ij,ij->i", out, out))
+            ok &= norm > 1e-15
+            out = out / np.maximum(norm, 1e-30)[:, None]
+            return out, ok
+
+        def reflect_batch(d: np.ndarray, normal: np.ndarray) -> np.ndarray:
+            dot = np.einsum("ij,ij->i", d, normal)
+            out = d - 2.0 * dot[:, None] * normal
+            norm = np.sqrt(np.einsum("ij,ij->i", out, out))
+            return out / np.maximum(norm, 1e-30)[:, None]
+
+        def intersect_batch(surface: Surface):
+            semi = float(surface.stop_radius if surface.is_stop else surface.semi_diameter)
+            zi = float(surface.z)
+            hit = np.zeros(count, dtype=bool)
+            t_best = np.zeros(count, dtype=float)
+            p_best = np.zeros((count, 3), dtype=float)
+            n_best = np.zeros((count, 3), dtype=float)
+            if surface.radius is None:
+                dz = directions[:, 2]
+                ok = valid & (np.abs(dz) > 1e-14)
+                t = np.zeros(count, dtype=float)
+                t[ok] = (zi - points[ok, 2]) / dz[ok]
+                ok &= t > 1e-8
+                p = points + t[:, None] * directions
+                ok &= np.hypot(p[:, 0], p[:, 1]) <= semi + 1e-4
+                nz = np.where(dz > 0.0, -1.0, 1.0)
+                normal = np.column_stack((np.zeros(count), np.zeros(count), nz))
+                hit = ok
+                t_best = np.where(ok, t, 0.0)
+                p_best = np.where(ok[:, None], p, 0.0)
+                n_best = np.where(ok[:, None], normal, 0.0)
+            else:
+                r = float(surface.radius)
+                center = np.array([0.0, 0.0, zi + r], dtype=float)
+                oc = points - center
+                b = np.einsum("ij,ij->i", oc, directions)
+                c = np.einsum("ij,ij->i", oc, oc) - r * r
+                disc = b * b - c
+                ok = valid & (disc >= 0.0)
+                root = np.sqrt(np.maximum(0.0, disc))
+                sag_limit = abs(r) - sqrt(max(0.0, r * r - semi * semi))
+                for t_candidate in (-b - root, -b + root):
+                    cand = ok & ~hit & (t_candidate > 1e-8)
+                    p = points + t_candidate[:, None] * directions
+                    cand &= np.abs(p[:, 2] - zi) <= sag_limit + 1e-4
+                    cand &= np.hypot(p[:, 0], p[:, 1]) <= semi + 1e-4
+                    if surface.is_stop and np.any(cand):
+                        idx = np.nonzero(cand)[0]
+                        px = p[idx, 0]
+                        py = p[idx, 1]
+                        rho = np.hypot(px, py) / stop_radius
+                        acceptable = rho <= iris.max_extent + tol
+                        if iris.active:
+                            ang = np.arctan2(py, px)
+                            seg = 2.0 * pi / iris.blades
+                            diff = ((ang - iris.rotation_rad + seg / 2.0) % seg) - seg / 2.0
+                            factor = (1.0 - iris.roundness) / np.cos(diff) + iris.roundness
+                            acceptable &= rho <= factor + tol
+                        cand[idx] &= acceptable
+                    if not np.any(cand):
+                        continue
+                    normal = (p - center) / r
+                    flip = np.einsum("ij,ij->i", normal, directions) > 0.0
+                    normal = np.where(flip[:, None], -normal, normal)
+                    take = cand & ~hit
+                    hit |= take
+                    t_best = np.where(take, t_candidate, t_best)
+                    p_best = np.where(take[:, None], p, p_best)
+                    n_best = np.where(take[:, None], normal, n_best)
+            return hit, t_best, p_best, n_best
+
+        def n_of(glass_name: str) -> float:
+            key = str(glass_name or "").strip().upper()
+            if key in glass_air or key == "STOP":
+                return 1.0
+            return float(self._glass_n(str(glass_name), float(glass_index)))
+
+        current_medium = "AIR"
+        n_before = []
+        n_after = []
+        for surface in self.surfaces:
+            if surface.is_stop:
+                n_before.append(n_of(current_medium))
+                n_after.append(n_of(current_medium))
+                continue
+            left = n_of(current_medium)
+            right = n_of(surface.glass_name) if surface.n_after > 1.001 else 1.0
+            n_before.append(left)
+            n_after.append(right)
+            current_medium = surface.glass_name if surface.n_after > 1.001 else "AIR"
+
+        n_current = n_before[0]
+        # forward to i
+        for k in range(0, i):
+            surface = self.surfaces[k]
+            if surface.is_stop:
+                hit, _, p_hit, _ = intersect_batch(surface)
+                valid &= hit
+                points = np.where(hit[:, None], p_hit, points)
+                continue
+            hit, _, p_hit, normal = intersect_batch(surface)
+            valid &= hit
+            points = np.where(hit[:, None], p_hit, points)
+            new_d, ok = refract_batch(directions, normal, n_current, n_after[k])
+            valid &= ok
+            directions = np.where(valid[:, None], new_d, directions)
+            n_current = n_after[k]
+
+        # reflect at i
+        surface_i = self.surfaces[i]
+        hit, _, p_hit, normal = intersect_batch(surface_i)
+        valid &= hit
+        points = np.where(hit[:, None], p_hit, points)
+        new_d = reflect_batch(directions, normal)
+        directions = np.where(valid[:, None], new_d, directions)
+
+        # backward from i-1 down to j+1
+        for k in range(i - 1, j, -1):
+            surface = self.surfaces[k]
+            if surface.is_stop:
+                hit, _, p_hit, _ = intersect_batch(surface)
+                valid &= hit
+                points = np.where(hit[:, None], p_hit, points)
+                continue
+            hit, _, p_hit, normal = intersect_batch(surface)
+            valid &= hit
+            points = np.where(hit[:, None], p_hit, points)
+            new_d, ok = refract_batch(directions, normal, n_current, n_before[k])
+            valid &= ok
+            directions = np.where(valid[:, None], new_d, directions)
+            n_current = n_before[k]
+
+        # reflect at j
+        surface_j = self.surfaces[j]
+        hit, _, p_hit, normal = intersect_batch(surface_j)
+        valid &= hit
+        points = np.where(hit[:, None], p_hit, points)
+        new_d = reflect_batch(directions, normal)
+        directions = np.where(valid[:, None], new_d, directions)
+
+        # forward from j+1 to end
+        for k in range(j + 1, len(self.surfaces)):
+            surface = self.surfaces[k]
+            if surface.is_stop:
+                hit, _, p_hit, _ = intersect_batch(surface)
+                valid &= hit
+                points = np.where(hit[:, None], p_hit, points)
+                continue
+            hit, _, p_hit, normal = intersect_batch(surface)
+            valid &= hit
+            points = np.where(hit[:, None], p_hit, points)
+            new_d, ok = refract_batch(directions, normal, n_current, n_after[k])
+            valid &= ok
+            directions = np.where(valid[:, None], new_d, directions)
+            n_current = n_after[k]
+
+        dz = directions[:, 2]
+        ok = valid & (dz > 1e-9)
+        segment = np.zeros(count, dtype=float)
+        segment[ok] = (self.z_image - points[ok, 2]) / dz[ok]
+        ok &= segment > 0.0
+        images = points + segment[:, None] * directions
+        images = np.where(ok[:, None], images, 0.0)
+        return {
+            "image": images[:, :2].reshape(shape + (2,)),
+            "valid": ok.reshape(shape),
+            "count": count,
+        }
+
 
     def ghost_surface_indices(self) -> list[int]:
         return [

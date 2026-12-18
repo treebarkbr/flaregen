@@ -45,6 +45,11 @@ def ghost_public(ghost: dict[str, Any]) -> dict[str, Any]:
         "valid_rays": int(ghost["valid_rays"]),
         "total_rays": int(ghost["total_rays"]),
         "sprite": ghost["sprite"],
+        "render_model": ghost.get("render_model", ""),
+        "caustic_contrast": round(float(ghost.get("caustic_contrast", 0.0)), 4),
+        "caustic_fill": round(float(ghost.get("caustic_fill", ghost.get("fill_fraction", 0.0))), 4),
+        "sprite_extent_mm": round(float(ghost.get("sprite_extent_mm", 0.0)), 6),
+        "dispersion": ghost.get("dispersion", {}),
     }
 
 
@@ -54,6 +59,7 @@ def make_ghosts_document(result: dict[str, Any]) -> dict[str, Any]:
         "lens": result["lens"]["name"],
         "field_angle_deg": result["config"]["field_angle_deg"],
         "f_number": result["config"]["f_number"],
+        "chromatic_aberration": result["config"].get("chromatic_aberration", True),
         "direct_image_mm": result["direct_image_mm"],
         "ghosts": [ghost_public(g) for g in result["ghosts"]],
     }

@@ -42,7 +42,6 @@ class LensLibraryDialog(QDialog):
         self.setModal(True)
         self.resize(820, 680)
         self.setMinimumSize(680, 520)
-        self.setStyleSheet(f"QDialog {{ background-color: {T.CARD_BG}; }}")
 
         self._total = len(index_entries())
         self._selected_file: str | None = None
@@ -50,20 +49,20 @@ class LensLibraryDialog(QDialog):
         self._rows: list[dict[str, str]] = []
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setContentsMargins(22, 18, 22, 18)
         outer.setSpacing(12)
 
         title = QLabel("Free lens profiles", self)
-        title.setFont(make_font(20.0, 630, letter_spacing=-0.35))
-        title.setStyleSheet(f"color: {T.TEXT}; background: transparent;")
+        title.setFont(make_font(20.0, 650, letter_spacing=-0.45))
+        title.setProperty("tone", "strong")
         outer.addWidget(title)
 
         subtitle = QLabel(
             "Patent lens prescriptions from OpticalBench. Pick a profile to load its surfaces, glasses and f-number into FlareGen.",
             self,
         )
-        subtitle.setFont(make_font(10.8, 450))
-        subtitle.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+        subtitle.setFont(make_font(10.2, 450))
+        subtitle.setProperty("tone", "muted")
         subtitle.setWordWrap(True)
         outer.addWidget(subtitle)
 
@@ -79,7 +78,7 @@ class LensLibraryDialog(QDialog):
         panel = QFrame(self)
         panel.setObjectName("subcard")
         panel_lay = QVBoxLayout(panel)
-        panel_lay.setContentsMargins(8, 8, 8, 8)
+        panel_lay.setContentsMargins(10, 10, 10, 10)
         panel_lay.setSpacing(6)
 
         self.table = QTableWidget(0, 3, panel)
@@ -116,7 +115,7 @@ class LensLibraryDialog(QDialog):
 
         self.count_label = QLabel("", self)
         self.count_label.setFont(make_font(9.6, 480))
-        self.count_label.setStyleSheet(f"color: {T.FAINT}; background: transparent;")
+        self.count_label.setProperty("tone", "faint")
         outer.addWidget(self.count_label)
 
         details = QFrame(self)
@@ -125,17 +124,17 @@ class LensLibraryDialog(QDialog):
         detail_lay.setContentsMargins(14, 11, 14, 12)
         detail_lay.setSpacing(4)
         self.detail_title = QLabel("Select a lens", details)
-        self.detail_title.setFont(make_font(12.6, 600))
-        self.detail_title.setStyleSheet(f"color: {T.TEXT}; background: transparent;")
+        self.detail_title.setFont(make_font(11.8, 620, letter_spacing=-0.05))
+        self.detail_title.setProperty("tone", "strong")
         detail_lay.addWidget(self.detail_title)
         self.detail_meta = QLabel("Search or browse the list, then load a prescription.", details)
         self.detail_meta.setFont(make_font(10.4, 470))
-        self.detail_meta.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+        self.detail_meta.setProperty("tone", "muted")
         self.detail_meta.setWordWrap(True)
         detail_lay.addWidget(self.detail_meta)
         self.detail_source = QLabel("", details)
         self.detail_source.setFont(make_font(9.3, 450, mono=True))
-        self.detail_source.setStyleSheet(f"color: {T.FAINT}; background: transparent;")
+        self.detail_source.setProperty("tone", "faint")
         self.detail_source.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         detail_lay.addWidget(self.detail_source)
         outer.addWidget(details)
@@ -148,7 +147,7 @@ class LensLibraryDialog(QDialog):
             self,
         )
         attribution.setFont(make_font(9.0, 430))
-        attribution.setStyleSheet(f"color: {T.FAINT}; background: transparent;")
+        attribution.setProperty("tone", "faint")
         attribution.setWordWrap(True)
         footer.addWidget(attribution, 1)
         self.cancel_btn = HoverButton("Cancel", None, "ghost", self, height=34)

@@ -473,9 +473,7 @@ def convert_parsed(
         warnings.append("F-number was missing; using f/5.")
     f_number = float(max(0.7, min(32.0, f_number)))
     aov = parsed.get("angle_of_view")
-    field_angle = 3.0
-    if aov is not None and aov > 0.0:
-        field_angle = float(max(1.0, min(8.0, aov * 0.05)))
+    field_angle = 0.0
     config = deepcopy(BASE_CONFIG)
     config["f_number"] = f_number
     config["field_angle_deg"] = field_angle

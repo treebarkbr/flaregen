@@ -42,6 +42,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -84,15 +85,15 @@ from .widgets import (
     DropZone,
     EmptyGhosts,
     GhostGallery,
+    HairlineSplitter,
     HoverButton,
-    Logo,
     MetricTile,
     PreviewCanvas,
+    SectionHeader,
     SegmentedControl,
     StatusPill,
     TitleBar,
     Toast,
-    WinButton,
     draw_icon,
 )
 
@@ -174,63 +175,26 @@ def _parse_number(text: str) -> float:
 class RootFrame(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._radius = 18.0
+        self._radius = 12.0
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
 
     def set_radius(self, radius: float) -> None:
-        self._radius = radius
+        self._radius = max(0.0, float(radius))
         self.update()
 
     def paintEvent(self, event) -> None:  # type: ignore[no-untyped-def]
         del event
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rect = QRectF(self.rect())
-        path = QPainterPath()
-        if self._radius > 0.5:
-            path.addRoundedRect(rect, self._radius, self._radius)
-        else:
-            path.addRect(rect)
-        p.setClipPath(path)
-
-        base = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        base.setColorAt(0.0, QColor("#0c0d10"))
-        base.setColorAt(0.45, QColor("#090a0c"))
-        base.setColorAt(1.0, QColor("#070809"))
-        p.fillRect(rect, base)
-
-        # quiet warm light spilling from the top-right, like a lens catching a lamp
-        glow = QRadialGradient(QPointF(rect.width() * 0.80, -rect.height() * 0.18), rect.width() * 0.62)
-        glow.setColorAt(0.0, QColor(255, 179, 92, 26))
-        glow.setColorAt(0.45, QColor(255, 143, 92, 8))
-        glow.setColorAt(1.0, QColor(255, 143, 92, 0))
-        p.fillRect(rect, glow)
-
-        cool = QRadialGradient(QPointF(rect.width() * 0.08, rect.height() * 1.08), rect.width() * 0.48)
-        cool.setColorAt(0.0, QColor(95, 212, 255, 10))
-        cool.setColorAt(1.0, QColor(95, 212, 255, 0))
-        p.fillRect(rect, cool)
-
-        # hairline top highlight inside the border
-        highlight = QLinearGradient(rect.topLeft(), rect.topRight())
-        highlight.setColorAt(0.0, QColor(255, 255, 255, 0))
-        highlight.setColorAt(0.35, QColor(255, 255, 255, 34))
-        highlight.setColorAt(0.65, QColor(255, 255, 255, 22))
-        highlight.setColorAt(1.0, QColor(255, 255, 255, 0))
-        p.setPen(QPen(highlight, 1.0))
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(T.WINDOW_BG))
+        p.drawRoundedRect(rect, self._radius, self._radius)
+        p.setPen(QPen(QColor(T.BORDER), 1.0))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawLine(rect.left() + 18.0, rect.top() + 0.6, rect.right() - 18.0, rect.top() + 0.6)
-
-        p.setClipping(False)
-        p.setPen(QPen(QColor(255, 255, 255, 30), 1.0))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        if self._radius > 0.5:
-            p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), self._radius, self._radius)
-        else:
-            p.drawRect(rect.adjusted(0.5, 0.5, -0.5, -0.5))
+        p.drawRoundedRect(rect, self._radius, self._radius)
         p.end()
-
 
 class StopToggle(QWidget):
     toggled = Signal()
@@ -262,19 +226,17 @@ class StopToggle(QWidget):
         del event
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        c = QPointF(self.width() / 2.0, self.height() / 2.0)
+        box = QRectF((self.width() - 16.0) / 2.0, (self.height() - 16.0) / 2.0, 16.0, 16.0)
         if self._checked:
-            p.setPen(Qt.PenStyle.NoPen)
+            p.setPen(QPen(QColor(T.ACCENT_HOVER), 1.0))
             p.setBrush(QColor(T.ACCENT))
-            p.drawEllipse(c, 7.5, 7.5)
-            p.setBrush(QColor("#15100a"))
-            p.drawEllipse(c, 2.9, 2.9)
+            p.drawRoundedRect(box, 4.5, 4.5)
+            draw_icon(p, "check", box.adjusted(3.4, 3.4, -3.4, -3.4), QColor("#ffffff"), 2.2)
         else:
-            p.setBrush(QColor(255, 255, 255, 10 if self._hover else 4))
-            p.setPen(QPen(QColor(255, 255, 255, 72 if self._hover else 38), 1.25))
-            p.drawEllipse(c, 6.6, 6.6)
+            p.setPen(QPen(QColor(T.TEXT_SOFT if self._hover else T.BORDER_STRONG), 1.0))
+            p.setBrush(QColor(T.CONTROL_BG if self._hover else T.INSET_BG))
+            p.drawRoundedRect(box, 4.5, 4.5)
         p.end()
-
 
 class FieldRow(QWidget):
     def __init__(self, label: str, widget: QWidget, label_width: int = 90, parent: QWidget | None = None) -> None:
@@ -284,7 +246,7 @@ class FieldRow(QWidget):
         layout.setSpacing(8)
         lab = QLabel(label, self)
         lab.setFont(make_font(10.5, 480))
-        lab.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+        lab.setProperty("tone", "muted")
         lab.setFixedWidth(label_width)
         lab.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(lab)
@@ -358,7 +320,7 @@ class MainWindow(QMainWindow):
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAcceptDrops(True)
-        self.setMinimumSize(1100, 700)
+        self.setMinimumSize(1240, 720)
 
         self.lens: dict[str, Any] = {}
         self.config: dict[str, Any] = {}
@@ -396,8 +358,7 @@ class MainWindow(QMainWindow):
 
         self._toast = Toast(self.root)
         self._grip = QSizeGrip(self.root)
-        self._grip.setFixedSize(18, 18)
-        self._grip.setStyleSheet("QSizeGrip { background: transparent; border: none; width: 18px; height: 18px; }")
+        self._grip.setFixedSize(16, 16)
         self._grip.setToolTip("Drag to resize")
 
         self.set_maximized_state(False)
@@ -417,9 +378,9 @@ class MainWindow(QMainWindow):
         self.root = RootFrame(central)
         outer.addWidget(self.root)
         self._shadow = QGraphicsDropShadowEffect(self.root)
-        self._shadow.setBlurRadius(38.0)
-        self._shadow.setOffset(0.0, 9.0)
-        self._shadow.setColor(QColor(0, 0, 0, 205))
+        self._shadow.setBlurRadius(30.0)
+        self._shadow.setOffset(0.0, 8.0)
+        self._shadow.setColor(QColor(0, 0, 0, 135))
         self.root.setGraphicsEffect(self._shadow)
 
         root_layout = QVBoxLayout(self.root)
@@ -431,46 +392,91 @@ class MainWindow(QMainWindow):
         self.titlebar._min_btn.clicked.connect(self.showMinimized)
         self.titlebar._max_btn.clicked.connect(self._toggle_max)
         self.titlebar._close_btn.clicked.connect(self.close)
+        self.title_label = self.titlebar.title_label
+        self.subtitle_label = self.titlebar.subtitle_label
+        self.status_pill = self.titlebar.status_pill
+
+        self.import_btn = HoverButton("Import", "import", "ghost", self.titlebar, height=30, font_size=11.4)
+        self.import_btn.setToolTip("Import a lens diagram · Ctrl+O")
+        self.import_btn.clicked.connect(self._choose_image)
+        self.export_btn = HoverButton("Export", "export", "ghost", self.titlebar, height=30, font_size=11.4)
+        self.export_btn.setToolTip("Export the current flare pack as a ZIP · Ctrl+E")
+        self.export_btn.clicked.connect(self._export_pack)
+        self.run_btn = HoverButton("Run trace", "play", "primary", self.titlebar, height=30, min_width=104)
+        self.run_btn.setToolTip("Trace all ghost paths · Ctrl+R")
+        self.run_btn.clicked.connect(self._manual_run)
+        for btn in (self.import_btn, self.export_btn):
+            self.titlebar.add_action(btn)
+        self.titlebar.actions_layout.addSpacing(4)
+        self.titlebar.add_action(self.run_btn)
 
         content = QWidget(self.root)
+        content.setObjectName("content")
         content.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         root_layout.addWidget(content, 1)
         content_layout = QHBoxLayout(content)
-        content_layout.setContentsMargins(20, 4, 20, 20)
-        content_layout.setSpacing(16)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
 
-        content_layout.addWidget(self._build_sidebar(content), 0)
-        content_layout.addWidget(self._build_main_column(content), 1)
+        self.content_splitter = HairlineSplitter(Qt.Orientation.Horizontal, content, handle_width=1)
+        self.content_splitter.setChildrenCollapsible(False)
+        self.content_splitter.addWidget(self._build_sidebar(self.content_splitter))
+        self.content_splitter.addWidget(self._build_workspace(self.content_splitter))
+        self.content_splitter.setStretchFactor(0, 0)
+        self.content_splitter.setStretchFactor(1, 1)
+        self.content_splitter.setSizes([608, 848])
+        content_layout.addWidget(self.content_splitter, 1)
 
     def _build_sidebar(self, parent: QWidget) -> QWidget:
-        scroll = QScrollArea(parent)
+        sidebar = QFrame(parent)
+        sidebar.setObjectName("sidebar")
+        sidebar.setMinimumWidth(570)
+        sidebar.setMaximumWidth(680)
+        outer = QVBoxLayout(sidebar)
+        outer.setContentsMargins(18, 16, 10, 16)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea(sidebar)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        scroll.setFixedWidth(534)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; } QScrollArea > QWidget > QWidget { background: transparent; }")
-        scroll.viewport().setStyleSheet("background: transparent;")
+        scroll.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        scroll.viewport().setAutoFillBackground(False)
 
         inner = QWidget()
+        inner.setObjectName("sidebarInner")
         inner.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        inner.setAutoFillBackground(False)
         layout = QVBoxLayout(inner)
-        layout.setContentsMargins(0, 0, 8, 4)
-        layout.setSpacing(14)
+        layout.setContentsMargins(0, 0, 8, 6)
+        layout.setSpacing(12)
         scroll.setWidget(inner)
 
         layout.addWidget(self._build_prescription_card(inner))
         layout.addWidget(self._build_controls_card(inner))
         layout.addWidget(self._build_import_card(inner))
         layout.addStretch(1)
-        return scroll
+        outer.addWidget(scroll)
+        return sidebar
+
+    def _build_workspace(self, parent: QWidget) -> QWidget:
+        workspace = QFrame(parent)
+        workspace.setObjectName("workspace")
+        workspace.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(workspace)
+        lay.setContentsMargins(22, 14, 22, 18)
+        lay.setSpacing(0)
+        lay.addWidget(self._build_main_column(workspace), 1)
+        return workspace
 
     def _card(self, parent: QWidget) -> tuple[QFrame, QVBoxLayout]:
         card = QFrame(parent)
         card.setObjectName("card")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(20, 16, 20, 18)
-        lay.setSpacing(12)
+        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setSpacing(8)
         return card, lay
 
     def _card_header(self, title: str, subtitle: str, parent: QWidget, right: QWidget | None = None) -> QWidget:
@@ -483,32 +489,43 @@ class MainWindow(QMainWindow):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(2)
         t = QLabel(title, wrap)
-        t.setFont(make_font(14.5, 625, letter_spacing=-0.15))
-        t.setStyleSheet(f"color: {T.TEXT}; background: transparent;")
+        t.setFont(make_font(12.8, 650, letter_spacing=-0.15))
+        t.setProperty("tone", "strong")
         s = QLabel(subtitle, wrap)
-        s.setFont(make_font(10.5, 450))
-        s.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+        s.setFont(make_font(9.8, 450))
+        s.setProperty("tone", "muted")
+        s.setWordWrap(True)
         s.setMinimumWidth(10)
         col.addWidget(t)
         col.addWidget(s)
         h.addLayout(col, 1)
         if right is not None:
-            h.addWidget(right, 0, Qt.AlignmentFlag.AlignTop)
+            h.addWidget(right, 0, Qt.AlignmentFlag.AlignVCenter)
         return wrap
 
     def _build_prescription_card(self, parent: QWidget) -> QWidget:
         card, lay = self._card(parent)
 
         self.preset_combo = QComboBox(card)
-        self.preset_combo.setFixedWidth(260)
-        self.preset_combo.setFixedHeight(30)
-        self.preset_combo.setFont(make_font(10.5, 520))
+        self.preset_combo.setFixedWidth(204)
+        self.preset_combo.setFixedHeight(28)
+        self.preset_combo.setFont(make_font(10.5, 510))
         self.preset_combo.setToolTip("Built-in lens starting points")
         self.preset_combo.currentIndexChanged.connect(self._on_preset_selected)
-        lay.addWidget(self._card_header("Prescription", "S1–S11 · click any cell to edit", card, self.preset_combo))
+        self.prescription_header = SectionHeader(
+            "Prescription", "S1–S11 · click any cell to edit", card, expanded=True, right=self.preset_combo
+        )
+        lay.addWidget(self.prescription_header)
 
-        self.table = QTableWidget(0, 8, card)
-        self.table.setFont(make_font(11.5, 480))
+        body = QWidget(card)
+        body.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(10)
+        self.prescription_body = body
+
+        self.table = QTableWidget(0, 8, body)
+        self.table.setFont(make_font(11.2, 480))
         self.table.setShowGrid(False)
         self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -517,7 +534,7 @@ class MainWindow(QMainWindow):
         self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setFixedHeight(27)
-        self.table.horizontalHeader().setFont(make_font(9.4, 620, letter_spacing=0.5))
+        self.table.horizontalHeader().setFont(make_font(9.2, 620, letter_spacing=0.45))
         self.table.horizontalHeader().setHighlightSections(False)
         self.table.horizontalHeader().setSectionsClickable(False)
         self.table.setCornerButtonEnabled(False)
@@ -529,7 +546,7 @@ class MainWindow(QMainWindow):
             item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.table.setHorizontalHeaderItem(col, item)
-        widths = [24, 68, 54, -1, 46, 34, 100, 26]
+        widths = [26, 68, 50, -1, 46, 36, 104, 30]
         head = self.table.horizontalHeader()
         head.setMinimumSectionSize(24)
         for col, width in enumerate(widths):
@@ -539,42 +556,55 @@ class MainWindow(QMainWindow):
                 head.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
                 self.table.setColumnWidth(col, width)
         self.table.verticalHeader().setDefaultSectionSize(35)
-        lay.addWidget(self.table)
+        bl.addWidget(self.table)
 
-        footer = QWidget(card)
+        footer = QWidget(body)
         footer.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         fh = QHBoxLayout(footer)
         fh.setContentsMargins(0, 0, 0, 0)
-        fh.setSpacing(8)
-        self.lens_library_btn = HoverButton("Lens library", "aperture", "ghost", footer, height=30)
+        fh.setSpacing(6)
+        self.lens_library_btn = HoverButton("Lens library", "aperture", "ghost", footer, height=30, font_size=11.2)
         self.lens_library_btn.setToolTip("Browse free patent lens profiles from OpticalBench")
         self.lens_library_btn.clicked.connect(self._browse_lens_library)
         fh.addWidget(self.lens_library_btn)
-        self.add_surface_btn = HoverButton("Add surface", "plus", "ghost", footer, height=30)
+        self.add_surface_btn = HoverButton("Add surface", "plus", "ghost", footer, height=30, font_size=11.2)
         self.add_surface_btn.clicked.connect(self._add_surface)
         fh.addWidget(self.add_surface_btn)
         fh.addStretch(1)
         self.table_hint = QLabel("Stop = aperture · Ø semi-diameter mm", footer)
-        self.table_hint.setFont(make_font(9.8, 460))
-        self.table_hint.setStyleSheet(f"color: {T.FAINT}; background: transparent;")
+        self.table_hint.setFont(make_font(9.4, 450))
+        self.table_hint.setProperty("tone", "faint")
         fh.addWidget(self.table_hint)
-        lay.addWidget(footer)
+        bl.addWidget(footer)
+        lay.addWidget(body)
+        self.prescription_header.toggled.connect(body.setVisible)
         return card
 
     def _build_controls_card(self, parent: QWidget) -> QWidget:
         card, lay = self._card(parent)
-        lay.addWidget(self._card_header("Aperture & rendering", "Iris shape, spectrum and ghost display", card))
+        self.controls_header = SectionHeader(
+            "Aperture & rendering", "Iris shape, spectrum and ghost display", card, expanded=False
+        )
+        lay.addWidget(self.controls_header)
+
+        body = QWidget(card)
+        body.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.controls_body = body
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(0)
 
         grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(8)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         self._fields: dict[str, QLineEdit] = {}
         self._field_labels: dict[str, str] = {}
 
         def add_edit(key: str, label: str, iris: bool = False) -> QLineEdit:
-            edit = QLineEdit(card)
+            edit = QLineEdit(body)
             edit.setFixedHeight(28)
             edit.setFont(make_font(11.0, 490))
             edit.setProperty("iris", iris)  # type: ignore[arg-type]
@@ -585,11 +615,11 @@ class MainWindow(QMainWindow):
 
         def place_pair(left_key: str, right: str | QWidget, right_label: str = "") -> None:
             row = grid.rowCount()
-            grid.addWidget(FieldRow(self._field_labels[left_key], self._fields[left_key], parent=card), row, 0)
+            grid.addWidget(FieldRow(self._field_labels[left_key], self._fields[left_key], parent=body), row, 0)
             if isinstance(right, str):
-                grid.addWidget(FieldRow(self._field_labels[right], self._fields[right], parent=card), row, 1)
+                grid.addWidget(FieldRow(self._field_labels[right], self._fields[right], parent=body), row, 1)
             else:
-                grid.addWidget(FieldRow(right_label, right, parent=card), row, 1)
+                grid.addWidget(FieldRow(right_label, right, parent=body), row, 1)
 
         add_edit("f_number", "f-number")
         add_edit("field_angle_deg", "Field angle °")
@@ -600,9 +630,9 @@ class MainWindow(QMainWindow):
             ("roundness", "Roundness", "edge_softness", "Edge softness"),
         ]
         for left_key, left_label, right_key, right_label in iris_specs:
-            self._make_iris_edit(left_key, card)
+            self._make_iris_edit(left_key, body)
             self._field_labels[left_key] = left_label
-            self._make_iris_edit(right_key, card)
+            self._make_iris_edit(right_key, body)
             self._field_labels[right_key] = right_label
             place_pair(left_key, right_key)
 
@@ -610,7 +640,7 @@ class MainWindow(QMainWindow):
         add_edit("wavelength_max_nm", "λ max nm")
         place_pair("wavelength_min_nm", "wavelength_max_nm")
 
-        self.default_coat_combo = QComboBox(card)
+        self.default_coat_combo = QComboBox(body)
         self.default_coat_combo.setFixedHeight(28)
         self.default_coat_combo.setFont(make_font(10.5, 490))
         for key, label in COATING_SHORT.items():
@@ -627,15 +657,26 @@ class MainWindow(QMainWindow):
         add_edit("max_ghosts", "Max ghosts")
         place_pair("sprite_size", "max_ghosts")
 
-        self.custom_stack_edit = QLineEdit(card)
+        self.chromatic_check = QCheckBox("Chromatic aberration", body)
+        self.chromatic_check.setFont(make_font(10.5, 490))
+        self.chromatic_check.setToolTip(
+            "Warp RGB channels to their traced dispersion. Turn off for aberration-free sprites."
+        )
+        self.chromatic_check.toggled.connect(self._on_chromatic_toggled)
+        grid.addWidget(self.chromatic_check, grid.rowCount(), 0, 1, 2)
+
+        self.custom_stack_edit = QLineEdit(body)
         self.custom_stack_edit.setFixedHeight(28)
         self.custom_stack_edit.setFont(make_font(10.5, 490))
         self.custom_stack_edit.setPlaceholderText("1.38 100; 2.35 120   (n thickness_nm)")
         self.custom_stack_edit.setToolTip("Custom coating layers, separated by semicolons:\nrefractive index and thickness in nm, e.g. 1.38 100; 2.35 120")
         self.custom_stack_edit.editingFinished.connect(lambda: self._commit_config_field("custom_coating", self.custom_stack_edit, False))
-        grid.addWidget(FieldRow("Custom stack", self.custom_stack_edit, label_width=90, parent=card), grid.rowCount(), 0, 1, 2)
+        grid.addWidget(FieldRow("Custom stack", self.custom_stack_edit, label_width=90, parent=body), grid.rowCount(), 0, 1, 2)
 
-        lay.addLayout(grid)
+        bl.addLayout(grid)
+        lay.addWidget(body)
+        body.setVisible(False)
+        self.controls_header.toggled.connect(body.setVisible)
         return card
 
     def _make_iris_edit(self, key: str, card: QWidget) -> QLineEdit:
@@ -648,31 +689,45 @@ class MainWindow(QMainWindow):
 
     def _build_import_card(self, parent: QWidget) -> QWidget:
         card, lay = self._card(parent)
-        lay.addWidget(self._card_header("Diagram import", "Read a lens table with OCR or isolate elements with RF-DETR-Seg", card))
-        self.drop_zone = DropZone(card)
+        self.import_header = SectionHeader(
+            "Diagram import", "OCR table reading · RF-DETR-Seg element isolation", card, expanded=False
+        )
+        lay.addWidget(self.import_header)
+
+        body = QWidget(card)
+        body.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.import_body = body
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(10)
+
+        self.drop_zone = DropZone(body)
         self.drop_zone.clicked.connect(self._choose_image)
         self.drop_zone.dropped.connect(self._import_path)
-        lay.addWidget(self.drop_zone)
-        segment_row = QWidget(card)
+        bl.addWidget(self.drop_zone)
+        segment_row = QWidget(body)
         segment_row.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         sr = QHBoxLayout(segment_row)
         sr.setContentsMargins(0, 0, 0, 0)
         sr.setSpacing(8)
-        self.segment_btn = HoverButton("Segment elements", "aperture", "ghost", segment_row, height=30)
+        self.segment_btn = HoverButton("Segment elements", "aperture", "ghost", segment_row, height=30, font_size=11.2)
         self.segment_btn.setToolTip("Isolate each lens element with the local RF-DETR-Seg model")
         self.segment_btn.clicked.connect(self._segment_diagram)
         sr.addWidget(self.segment_btn)
         sr.addStretch(1)
         self.segment_hint = QLabel("RF-DETR-Seg · local model", segment_row)
         self.segment_hint.setFont(make_font(9.4, 450))
-        self.segment_hint.setStyleSheet(f"color: {T.FAINT}; background: transparent;")
+        self.segment_hint.setProperty("tone", "faint")
         sr.addWidget(self.segment_hint)
-        lay.addWidget(segment_row)
-        note = QLabel("OCR runs locally with Tesseract · optional vision model when OPENAI_API_KEY is set", card)
-        note.setFont(make_font(9.6, 450))
-        note.setStyleSheet(f"color: {T.FAINT}; background: transparent;")
+        bl.addWidget(segment_row)
+        note = QLabel("OCR runs locally with Tesseract · optional vision model when OPENAI_API_KEY is set", body)
+        note.setFont(make_font(9.4, 450))
+        note.setProperty("tone", "faint")
         note.setWordWrap(True)
-        lay.addWidget(note)
+        bl.addWidget(note)
+        lay.addWidget(body)
+        body.setVisible(False)
+        self.import_header.toggled.connect(body.setVisible)
         return card
 
     def _build_main_column(self, parent: QWidget) -> QWidget:
@@ -680,53 +735,23 @@ class MainWindow(QMainWindow):
         col.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         lay = QVBoxLayout(col)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(12)
+        lay.setSpacing(0)
 
-        # header row -------------------------------------------------------
-        header = QWidget(col)
-        header.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        hh = QHBoxLayout(header)
-        hh.setContentsMargins(2, 0, 2, 0)
-        hh.setSpacing(10)
-        title_col = QVBoxLayout()
-        title_col.setContentsMargins(0, 0, 0, 0)
-        title_col.setSpacing(3)
-        self.title_label = QLabel("", header)
-        self.title_label.setFont(make_font(25.0, 625, letter_spacing=-0.65))
-        self.title_label.setStyleSheet(f"color: {T.TEXT}; background: transparent;")
-        title_col.addWidget(self.title_label)
-        sub_row = QHBoxLayout()
-        sub_row.setContentsMargins(0, 0, 0, 0)
-        sub_row.setSpacing(9)
-        self.subtitle_label = QLabel("", header)
-        self.subtitle_label.setFont(make_font(11.0, 460))
-        self.subtitle_label.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
-        self.status_pill = StatusPill(header)
-        sub_row.addWidget(self.subtitle_label)
-        sub_row.addWidget(self.status_pill)
-        sub_row.addStretch(1)
-        title_col.addLayout(sub_row)
-        hh.addLayout(title_col, 1)
+        self.main_splitter = HairlineSplitter(Qt.Orientation.Vertical, col, handle_width=12, inset=12)
+        self.main_splitter.setChildrenCollapsible(False)
 
-        self.import_btn = HoverButton("Import diagram", "import", "secondary", header, height=34)
-        self.import_btn.setToolTip("Import a lens diagram · Ctrl+O")
-        self.import_btn.clicked.connect(self._choose_image)
-        self.export_btn = HoverButton("Export pack", "export", "secondary", header, height=34)
-        self.export_btn.setToolTip("Export the current flare pack as a ZIP · Ctrl+E")
-        self.export_btn.clicked.connect(self._export_pack)
-        self.run_btn = HoverButton("Run trace", "play", "primary", header, height=34, min_width=118)
-        self.run_btn.setToolTip("Trace all ghost paths · Ctrl+R")
-        self.run_btn.clicked.connect(self._manual_run)
-        hh.addWidget(self.import_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-        hh.addWidget(self.export_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-        hh.addWidget(self.run_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addWidget(header)
+        top = QWidget(self.main_splitter)
+        top.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        top.setMinimumHeight(330)
+        tl = QVBoxLayout(top)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(10)
 
-        # preview ----------------------------------------------------------
-        preview_card = QFrame(col)
+        preview_card = QFrame(top)
         preview_card.setObjectName("card")
+        preview_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         pv = QVBoxLayout(preview_card)
-        pv.setContentsMargins(12, 10, 12, 12)
+        pv.setContentsMargins(12, 12, 12, 12)
         pv.setSpacing(10)
         toolbar = QWidget(preview_card)
         toolbar.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -738,8 +763,8 @@ class MainWindow(QMainWindow):
         th.addWidget(self.segment)
         th.addStretch(1)
         self.preview_meta = QLabel("", toolbar)
-        self.preview_meta.setFont(make_font(9.4, 500, mono=True, letter_spacing=0.2))
-        self.preview_meta.setStyleSheet(f"color: {T.FAINT}; background: transparent; padding-right: 4px;")
+        self.preview_meta.setFont(make_font(9.2, 500, mono=True, letter_spacing=0.2))
+        self.preview_meta.setProperty("tone", "faint")
         th.addWidget(self.preview_meta)
         self.open_image_btn = HoverButton("Open image", "image", "ghost", toolbar, height=28, font_size=10.5)
         self.open_image_btn.setToolTip("Open the current preview in your image viewer")
@@ -747,52 +772,60 @@ class MainWindow(QMainWindow):
         th.addWidget(self.open_image_btn)
         pv.addWidget(toolbar)
         self.preview = PreviewCanvas(preview_card)
+        self.preview.setMinimumHeight(210)
         pv.addWidget(self.preview, 1)
-        lay.addWidget(preview_card, 4)
+        tl.addWidget(preview_card, 1)
 
-        # metrics ----------------------------------------------------------
-        metrics = QWidget(col)
-        metrics.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        metrics = QFrame(top)
+        metrics.setObjectName("card")
+        metrics.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        metrics.setFixedHeight(72)
         mh = QHBoxLayout(metrics)
         mh.setContentsMargins(0, 0, 0, 0)
-        mh.setSpacing(10)
-        self.metric_efl = MetricTile("Effective focal length", "—", "", T.ACCENT, metrics)
-        self.metric_bfl = MetricTile("Back focus", "—", "", T.CYAN, metrics)
-        self.metric_stop = MetricTile("Stop diameter", "—", "", T.VIOLET, metrics)
-        self.metric_focus = MetricTile("Focus shift", "—", "", T.SUCCESS, metrics)
-        for tile in (self.metric_efl, self.metric_bfl, self.metric_stop, self.metric_focus):
+        mh.setSpacing(0)
+        self.metric_efl = MetricTile("Effective focal length", "—", "", T.ACCENT, metrics, flat=True)
+        self.metric_bfl = MetricTile("Back focus", "—", "", T.TEXT, metrics, flat=True)
+        self.metric_stop = MetricTile("Stop diameter", "—", "", T.TEXT, metrics, flat=True)
+        self.metric_focus = MetricTile("Focus shift", "—", "", T.ACCENT, metrics, flat=True)
+        tiles = (self.metric_efl, self.metric_bfl, self.metric_stop, self.metric_focus)
+        for idx, tile in enumerate(tiles):
+            if idx:
+                divider = QFrame(metrics)
+                divider.setObjectName("metricDivider")
+                divider.setFixedSize(1, 38)
+                mh.addWidget(divider, 0, Qt.AlignmentFlag.AlignVCenter)
             mh.addWidget(tile, 1)
-        lay.addWidget(metrics, 0)
+        tl.addWidget(metrics, 0)
 
-        # gallery ----------------------------------------------------------
-        gallery_card = QFrame(col)
+        gallery_card = QFrame(self.main_splitter)
         gallery_card.setObjectName("card")
+        gallery_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        gallery_card.setMinimumHeight(230)
         gl = QVBoxLayout(gallery_card)
-        gl.setContentsMargins(14, 12, 14, 10)
+        gl.setContentsMargins(16, 12, 16, 12)
         gl.setSpacing(10)
         gh = QHBoxLayout()
-        gh.setContentsMargins(4, 0, 4, 0)
+        gh.setContentsMargins(2, 0, 2, 0)
         gh.setSpacing(10)
         gcol = QVBoxLayout()
         gcol.setContentsMargins(0, 0, 0, 0)
         gcol.setSpacing(1)
         gtitle = QLabel("Ghost gallery", gallery_card)
-        gtitle.setFont(make_font(13.5, 625, letter_spacing=-0.1))
-        gtitle.setStyleSheet(f"color: {T.TEXT}; background: transparent;")
+        gtitle.setFont(make_font(12.8, 650, letter_spacing=-0.15))
+        gtitle.setProperty("tone", "strong")
         gsub = QLabel("Ranked by luminous energy · click a card to copy its JSON", gallery_card)
-        gsub.setFont(make_font(10.3, 450))
-        gsub.setStyleSheet(f"color: {T.MUTED}; background: transparent;")
+        gsub.setFont(make_font(9.8, 450))
+        gsub.setProperty("tone", "muted")
         gcol.addWidget(gtitle)
         gcol.addWidget(gsub)
         gh.addLayout(gcol, 1)
         self.gallery_count = QLabel("0 ghosts", gallery_card)
-        self.gallery_count.setFont(make_font(9.6, 520, mono=True, letter_spacing=0.2))
-        self.gallery_count.setStyleSheet(f"color: {T.FAINT}; background: transparent;")
+        self.gallery_count.setFont(make_font(8.8, 600, mono=True, letter_spacing=0.3))
+        self.gallery_count.setProperty("tone", "faint")
         gh.addWidget(self.gallery_count, 0, Qt.AlignmentFlag.AlignBottom)
         gl.addLayout(gh)
 
         self.gallery_stack = QStackedWidget(gallery_card)
-        self.gallery_stack.setStyleSheet("QStackedWidget { background: transparent; border: none; }")
         self.empty_ghosts = EmptyGhosts(self.gallery_stack)
         self.gallery = GhostGallery(self.gallery_stack)
         self.gallery.ghost_clicked.connect(self._copy_ghost)
@@ -800,8 +833,13 @@ class MainWindow(QMainWindow):
         self.gallery_stack.addWidget(self.gallery)
         self.gallery_stack.setCurrentIndex(0)
         gl.addWidget(self.gallery_stack, 1)
-        lay.addWidget(gallery_card, 5)
 
+        self.main_splitter.addWidget(top)
+        self.main_splitter.addWidget(gallery_card)
+        self.main_splitter.setStretchFactor(0, 5)
+        self.main_splitter.setStretchFactor(1, 4)
+        self.main_splitter.setSizes([480, 325])
+        lay.addWidget(self.main_splitter, 1)
         return col
 
     def _connect_shortcuts(self) -> None:
@@ -849,6 +887,7 @@ class MainWindow(QMainWindow):
                 else:
                     value = self.config.get(key, "")
                 edit.setText(_fmt_config(value))
+            self.chromatic_check.setChecked(bool(self.config.get("chromatic_aberration", True)))
             layers = self.config.get("custom_coating") or []
             self.custom_stack_edit.setText("; ".join(f"{float(l['n']):g} {float(l['thickness_nm']):g}" for l in layers))
             idx = self.default_coat_combo.findData(self.config.get("default_coating", "uncoated"))
@@ -949,7 +988,7 @@ class MainWindow(QMainWindow):
                 idx_label = QLabel(str(row + 1), self.table)
                 idx_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 idx_label.setFont(make_font(9.6, 540, mono=True))
-                idx_label.setStyleSheet(f"color: {'#c9a06a' if is_stop else T.FAINT}; background: transparent;")
+                idx_label.setProperty("tone", "accent" if is_stop else "faint")
                 self.table.setCellWidget(row, 0, idx_label)
 
                 # radius
@@ -981,7 +1020,7 @@ class MainWindow(QMainWindow):
                     stop_label = QLabel("STOP", self.table)
                     stop_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
                     stop_label.setFont(make_font(8.8, 650, mono=True, letter_spacing=0.7))
-                    stop_label.setStyleSheet(f"color: {T.ACCENT}; background: transparent;")
+                    stop_label.setProperty("tone", "accent")
                     self.table.setCellWidget(row, 3, stop_label)
                 else:
                     combo = self._make_glass_combo(str(raw.get("glass") or "AIR"))
@@ -1273,6 +1312,23 @@ class MainWindow(QMainWindow):
         self._refresh_header()
         self._mark_changed()
 
+    def _on_chromatic_toggled(self, checked: bool) -> None:
+        if self._syncing_controls:
+            return
+        if bool(self.config.get("chromatic_aberration", True)) == bool(checked):
+            return
+        tentative = deepcopy(self.config)
+        tentative["chromatic_aberration"] = bool(checked)
+        try:
+            norm = normalize_config(tentative)
+        except LensError as exc:
+            self._toast_message(str(exc), "error")
+            self._sync_config_controls()
+            return
+        self.config = norm
+        self._refresh_header()
+        self._mark_changed()
+
     def _on_default_coating_changed(self, index: int) -> None:
         if self._syncing_controls:
             return
@@ -1430,9 +1486,20 @@ class MainWindow(QMainWindow):
         if previous is not None and previous is not result:
             self._cleanup_run(previous)
         run_dir = Path(result.get("run_dir", ""))
-        for key, name in (("layout", result.get("layout_image", "layout.png")), ("sheet", result.get("ghost_sheet", "ghost_sheet.png"))):
-            path = run_dir / name
-            pm = QPixmap(str(path)) if path.exists() else QPixmap()
+        preview_sources = (
+            ("layout", result.get("layout_preview"), result.get("layout_image", "layout.png")),
+            ("sheet", result.get("ghost_sheet_preview"), result.get("ghost_sheet", "ghost_sheet.png")),
+        )
+        for key, preview_name, export_name in preview_sources:
+            pm = QPixmap()
+            for name in (preview_name, export_name):
+                if not name:
+                    continue
+                path = run_dir / name
+                if path.exists():
+                    pm = QPixmap(str(path))
+                    if not pm.isNull():
+                        break
             self._pixmaps[key] = pm if not pm.isNull() else None
         self.preview.set_busy(False)
         pm = self._pixmaps.get(self._mode)
@@ -1758,7 +1825,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- windowing
 
     def set_maximized_state(self, maximized: bool) -> None:
-        self.root.set_radius(0.0 if maximized else 18.0)
+        self.root.set_radius(0.0 if maximized else 12.0)
         self._shadow.setEnabled(not maximized)
         margins = 0 if maximized else 12
         self._outer_layout.setContentsMargins(margins, margins, margins, margins)
@@ -1823,8 +1890,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("Flaregen")
     app.setApplicationDisplayName("Flaregen")
     app.setOrganizationName("Flaregen")
-    app.setStyleSheet(T.APP_STYLESHEET)
-    app.setFont(make_font(10.5, 500))
+    T.apply_theme(app)
     window = MainWindow()
     screen = app.primaryScreen().availableGeometry() if app.primaryScreen() is not None else None
     if screen is not None:

@@ -76,8 +76,7 @@ class OpticalBenchTests(unittest.TestCase):
         # Column 4 is clear-aperture diameter; semi-diameter is half.
         self.assertAlmostEqual(surfaces[0]["semi_diameter"], 24.95 / 2, places=4)
         self.assertAlmostEqual(converted["config"]["f_number"], 1.8, places=4)
-        self.assertGreater(converted["config"]["field_angle_deg"], 0.0)
-        self.assertLessEqual(converted["config"]["field_angle_deg"], 8.0)
+        self.assertEqual(converted["config"]["field_angle_deg"], 0.0)
         self.assertGreater(meta["traced_efl"], 0.0)
         self.assertFalse(meta["has_asphere"])
 
