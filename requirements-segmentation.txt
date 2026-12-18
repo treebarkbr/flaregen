@@ -1,0 +1,3 @@
+# Optional environment for training or running the lens-element RF-DETR-Seg model.
+# The desktop app itself does not need these packages.
+rfdetr==1.13.1
